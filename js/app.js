@@ -36,6 +36,7 @@ const filters = {
   shopQuery: '',
   shopCategory: 'SEMUA',
   shopHideBought: false,
+  shopSort: 'default',
   travelTab: 'itinerary'
 };
 
@@ -68,15 +69,12 @@ function syncThemeUI() {
   const iconEl = document.getElementById('theme-icon');
   const labelEl = document.getElementById('theme-label');
   if (iconEl && labelEl) {
-    if (theme === 'dark') {
-      iconEl.textContent = '🌙';
-      labelEl.textContent = 'Gelap';
-    } else if (theme === 'light') {
+    if (resolved === 'dark') {
       iconEl.textContent = '☀️';
-      labelEl.textContent = 'Cerah';
+      labelEl.textContent = 'Mod Cerah';
     } else {
-      iconEl.textContent = '🖥️';
-      labelEl.textContent = 'Auto';
+      iconEl.textContent = '🌙';
+      labelEl.textContent = 'Mod Gelap';
     }
   }
 
@@ -502,12 +500,10 @@ document.getElementById('bottom-nav')?.addEventListener('click', (e) => {
 });
 
 document.getElementById('btn-theme-toggle').addEventListener('click', () => {
-  const order = ['light', 'dark', 'system'];
-  const next = order[(order.indexOf(theme) + 1) % order.length];
+  const next = resolveTheme(theme) === 'dark' ? 'light' : 'dark';
   applyTheme(next);
   if (currentView === 'settings') render();
-  const names = { light: 'Mod Cerah', dark: 'Mod Gelap', system: 'Ikut Sistem (Auto)' };
-  toast(`Tema: ${names[next]}`);
+  toast(next === 'dark' ? 'Mod Gelap diaktifkan' : 'Mod Cerah diaktifkan');
 });
 
 document.getElementById('btn-install-app').addEventListener('click', triggerInstall);
@@ -690,6 +686,9 @@ document.addEventListener('change', (e) => {
     render();
   } else if (el.id === 'task-sort') {
     filters.taskSort = el.value;
+    render();
+  } else if (el.id === 'shop-sort') {
+    filters.shopSort = el.value;
     render();
   } else if (el.id === 'shop-cat-filter') {
     filters.shopCategory = el.value;

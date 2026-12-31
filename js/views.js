@@ -33,12 +33,51 @@ function dueBadge(dueDate, status) {
   return '';
 }
 
+function compareDueDate(a, b) {
+  const da = a.dueDate || '9999-12-31';
+  const db = b.dueDate || '9999-12-31';
+  return da.localeCompare(db);
+}
+
+function sortTasks(tasks, sortBy = 'default') {
+  return [...tasks].sort((a, b) => {
+    const doneDiff = Number(a.status === 'Selesai') - Number(b.status === 'Selesai');
+    if (doneDiff !== 0) return doneDiff;
+
+    if (sortBy === 'priority') {
+      return (
+        priorityRank(a.priority) - priorityRank(b.priority) ||
+        compareDueDate(a, b) ||
+        a.title.localeCompare(b.title, 'ms')
+      );
+    }
+    if (sortBy === 'dueDate') {
+      return (
+        compareDueDate(a, b) ||
+        priorityRank(a.priority) - priorityRank(b.priority) ||
+        a.title.localeCompare(b.title, 'ms')
+      );
+    }
+    if (sortBy === 'title') {
+      return a.title.localeCompare(b.title, 'ms');
+    }
+    // default ('Pintar'): tarikh terdekat dahulu, kemudian keutamaan
+    return (
+      compareDueDate(a, b) ||
+      priorityRank(a.priority) - priorityRank(b.priority) ||
+      a.title.localeCompare(b.title, 'ms')
+    );
+  });
+}
+
 export function renderDashboard(state) {
-  const activeTasks = state.tasks.filter((t) => t.status !== 'Selesai');
+  const activeTasks = sortTasks(state.tasks.filter((t) => t.status !== 'Selesai'), 'default');
   const doneTasks = state.tasks.filter((t) => t.status === 'Selesai');
   const taskPct = state.tasks.length ? Math.round((doneTasks.length / state.tasks.length) * 100) : 0;
 
-  const pendingShop = state.shopping.filter((s) => !s.bought);
+  const pendingShop = [...state.shopping]
+    .filter((s) => !s.bought)
+    .sort((a, b) => a.name.localeCompare(b.name, 'ms'));
   const estTotal = pendingShop.reduce((sum, s) => sum + (Number(s.price) || 0), 0);
 
   const activeTrip = state.trips.find((t) => t.id === state.activeTripId) || state.trips[0];
@@ -152,22 +191,19 @@ export function renderTasks(state, filters, viewMode = 'auto') {
   const isMobile = window.innerWidth <= 768;
   const effectiveMode = viewMode === 'auto' ? (isMobile ? 'cards' : 'table') : viewMode;
 
-  let filtered = state.tasks.filter((t) => {
-    const matchQ = !q || t.title.toLowerCase().includes(q) || (t.category || '').toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q);
-    const matchS = statusFilter === 'SEMUA'
-      ? true
-      : statusFilter === 'AKTIF'
-        ? t.status !== 'Selesai'
-        : t.status === statusFilter;
-    const matchP = prioFilter === 'SEMUA' || t.priority === prioFilter;
-    return matchQ && matchS && matchP;
-  });
-
-  if (sortBy === 'priority') {
-    filtered = [...filtered].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
-  } else if (sortBy === 'dueDate') {
-    filtered = [...filtered].sort((a, b) => (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31'));
-  }
+  const filtered = sortTasks(
+    state.tasks.filter((t) => {
+      const matchQ = !q || t.title.toLowerCase().includes(q) || (t.category || '').toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q);
+      const matchS = statusFilter === 'SEMUA'
+        ? true
+        : statusFilter === 'AKTIF'
+          ? t.status !== 'Selesai'
+          : t.status === statusFilter;
+      const matchP = prioFilter === 'SEMUA' || t.priority === prioFilter;
+      return matchQ && matchS && matchP;
+    }),
+    sortBy
+  );
 
   return `
     <section class="card">
@@ -192,23 +228,11 @@ export function renderTasks(state, filters, viewMode = 'auto') {
 
       <div class="toolbar" style="margin-bottom: 0.9rem;">
         <input type="search" class="input toolbar-grow" id="task-search" placeholder="Cari tugasan, kategori atau catatan..." value="${escapeHtml(filters.taskQuery || '')}" />
-        <select class="select toolbar-select" id="task-status-filter" aria-label="Tapis status">
-          <option value="SEMUA" ${statusFilter === 'SEMUA' ? 'selected' : ''}>Semua Status</option>
-          <option value="AKTIF" ${statusFilter === 'AKTIF' ? 'selected' : ''}>Aktif Sahaja</option>
-          <option value="Belum Mula" ${statusFilter === 'Belum Mula' ? 'selected' : ''}>Belum Mula</option>
-          <option value="Dalam Proses" ${statusFilter === 'Dalam Proses' ? 'selected' : ''}>Dalam Proses</option>
-          <option value="Selesai" ${statusFilter === 'Selesai' ? 'selected' : ''}>Selesai</option>
-        </select>
-        <select class="select toolbar-select" id="task-prio-filter" aria-label="Tapis keutamaan">
-          <option value="SEMUA" ${prioFilter === 'SEMUA' ? 'selected' : ''}>Semua Keutamaan</option>
-          <option value="Tinggi" ${prioFilter === 'Tinggi' ? 'selected' : ''}>Tinggi</option>
-          <option value="Sederhana" ${prioFilter === 'Sederhana' ? 'selected' : ''}>Sederhana</option>
-          <option value="Rendah" ${prioFilter === 'Rendah' ? 'selected' : ''}>Rendah</option>
-        </select>
         <select class="select toolbar-select" id="task-sort" aria-label="Susun tugasan">
-          <option value="default" ${sortBy === 'default' ? 'selected' : ''}>Susun: Terkini</option>
+          <option value="default" ${sortBy === 'default' ? 'selected' : ''}>Susun: Pintar</option>
           <option value="priority" ${sortBy === 'priority' ? 'selected' : ''}>Susun: Keutamaan</option>
           <option value="dueDate" ${sortBy === 'dueDate' ? 'selected' : ''}>Susun: Tarikh Akhir</option>
+          <option value="title" ${sortBy === 'title' ? 'selected' : ''}>Susun: Tajuk (A–Z)</option>
         </select>
       </div>
 
@@ -301,7 +325,8 @@ export function renderShopping(state, filters) {
   const q = (filters.shopQuery || '').toLowerCase();
   const catFilter = filters.shopCategory || 'SEMUA';
   const hideBought = Boolean(filters.shopHideBought);
-  const categories = [...new Set(state.shopping.map((s) => s.category || 'Umum'))];
+  const sortBy = filters.shopSort || 'default';
+  const categories = [...new Set(state.shopping.map((s) => s.category || 'Umum'))].sort((a, b) => a.localeCompare(b, 'ms'));
 
   const filtered = state.shopping
     .filter((s) => {
@@ -310,7 +335,13 @@ export function renderShopping(state, filters) {
       const matchB = !hideBought || !s.bought;
       return matchQ && matchC && matchB;
     })
-    .sort((a, b) => Number(a.bought) - Number(b.bought));
+    .sort((a, b) => {
+      const boughtDiff = Number(a.bought) - Number(b.bought);
+      if (boughtDiff !== 0) return boughtDiff;
+      if (sortBy === 'price-asc') return (Number(a.price) || 0) - (Number(b.price) || 0) || a.name.localeCompare(b.name, 'ms');
+      if (sortBy === 'price-desc') return (Number(b.price) || 0) - (Number(a.price) || 0) || a.name.localeCompare(b.name, 'ms');
+      return a.name.localeCompare(b.name, 'ms');
+    });
 
   const pendingTotal = state.shopping.filter((s) => !s.bought).reduce((sum, s) => sum + (Number(s.price) || 0), 0);
   const boughtCount = state.shopping.filter((s) => s.bought).length;
@@ -354,6 +385,11 @@ export function renderShopping(state, filters) {
         <select class="select toolbar-select" id="shop-cat-filter" aria-label="Tapis kategori">
           <option value="SEMUA" ${catFilter === 'SEMUA' ? 'selected' : ''}>Semua Kategori</option>
           ${categories.map((c) => `<option value="${escapeHtml(c)}" ${catFilter === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+        </select>
+        <select class="select toolbar-select" id="shop-sort" aria-label="Susun barang">
+          <option value="default" ${sortBy === 'default' ? 'selected' : ''}>Susun: Nama (A–Z)</option>
+          <option value="price-asc" ${sortBy === 'price-asc' ? 'selected' : ''}>Harga: Rendah → Tinggi</option>
+          <option value="price-desc" ${sortBy === 'price-desc' ? 'selected' : ''}>Harga: Tinggi → Rendah</option>
         </select>
       </div>
 
@@ -405,13 +441,16 @@ export function renderTravel(state, filters) {
   const totalPack = trip.packing.length;
   const packPct = totalPack ? Math.round((packedCount / totalPack) * 100) : 0;
 
-  const sortedItin = [...trip.itinerary].sort((a, b) => (a.day - b.day) || String(a.time).localeCompare(String(b.time)));
+  const sortedItin = [...trip.itinerary].sort(
+    (a, b) => (Number(a.day) - Number(b.day)) || String(a.time || '99:99').localeCompare(String(b.time || '99:99'))
+  );
   const dayGroups = sortedItin.reduce((acc, item) => {
-    const d = item.day || 1;
+    const d = Number(item.day) || 1;
     if (!acc[d]) acc[d] = [];
     acc[d].push(item);
     return acc;
   }, {});
+  const orderedDays = Object.entries(dayGroups).sort((a, b) => Number(a[0]) - Number(b[0]));
 
   return `
     <section class="card">
@@ -451,7 +490,7 @@ export function renderTravel(state, filters) {
         ${sortedItin.length === 0
           ? '<div class="empty-state">Belum ada aktiviti itinerari.</div>'
           : `<div class="timeline-groups">
-              ${Object.entries(dayGroups).map(([day, items]) => `
+              ${orderedDays.map(([day, items]) => `
                 <div>
                   <h4 class="timeline-day-title">📅 Hari ${escapeHtml(day)}</h4>
                   <div class="item-list">
@@ -489,7 +528,7 @@ export function renderTravel(state, filters) {
         ${trip.packing.length === 0
           ? '<div class="empty-state">Belum ada barang dalam senarai bawaan.</div>'
           : `<div class="item-list">
-              ${[...trip.packing].sort((a, b) => Number(a.packed) - Number(b.packed)).map((p) => `
+              ${[...trip.packing].sort((a, b) => Number(a.packed) - Number(b.packed) || (a.category || '').localeCompare(b.category || '', 'ms') || a.name.localeCompare(b.name, 'ms')).map((p) => `
                 <div class="list-row ${p.packed ? 'is-done' : ''}">
                   <div class="item-main">
                     <input type="checkbox" class="item-check" data-action="toggle-packing" data-id="${p.id}" ${p.packed ? 'checked' : ''} aria-label="Tandakan sudah pek" />
