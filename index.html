@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ms" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="description" content="My Task — Aplikasi produktiviti peribadi untuk rekod tugasan, senarai beli-belah, itinerari melancong, senarai bawaan, dan preset guna semula." />
+  <title>My Task — Tugasan, Beli-Belah &amp; Travel</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Backdrop untuk drawer telefon -->
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+
+    <!-- Bar Sisi / Drawer Navigasi -->
+    <aside id="sidebar" class="sidebar" aria-label="Navigasi Utama">
+      <div class="sidebar-header">
+        <div class="brand">
+          <img src="./icons/icon.svg" alt="" class="brand-logo" width="32" height="32" />
+          <div>
+            <div class="brand-name">My Task</div>
+            <div class="brand-sub">Tugasan • Beli • Travel</div>
+          </div>
+        </div>
+        <button id="btn-close-drawer" class="icon-btn mobile-only" aria-label="Tutup menu">✕</button>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-icon">📊</span>
+          <span>Papan Pemuka</span>
+        </button>
+        <button class="nav-item" data-view="tasks">
+          <span class="nav-icon">✅</span>
+          <span>Tugasan</span>
+          <span class="nav-badge" id="badge-tasks">0</span>
+        </button>
+        <button class="nav-item" data-view="shopping">
+          <span class="nav-icon">🛒</span>
+          <span>Beli-Belah</span>
+          <span class="nav-badge" id="badge-shopping">0</span>
+        </button>
+        <button class="nav-item" data-view="travel">
+          <span class="nav-icon">✈️</span>
+          <span>Melancong &amp; Pek</span>
+          <span class="nav-badge" id="badge-travel">0</span>
+        </button>
+        <button class="nav-item" data-view="presets">
+          <span class="nav-icon">♻️</span>
+          <span>Preset &amp; Templat</span>
+          <span class="nav-badge" id="badge-presets">0</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon">⚙️</span>
+          <span>Tetapan &amp; Data</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="save-status" id="save-status">
+          <span class="status-dot"></span>
+          <span>Disimpan automatik</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Kandungan Utama -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-hamburger" class="icon-btn hamburger-btn" aria-label="Buka menu navigasi" aria-expanded="false">☰</button>
+          <h1 id="page-title" class="page-title">Papan Pemuka</h1>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-install-app" class="btn btn-sm btn-accent" title="Pasang aplikasi PWA">
+            <span>📲</span>
+            <span class="hide-xs">Pasang App</span>
+          </button>
+          <button id="btn-theme-toggle" class="icon-btn" aria-label="Tukar tema cerah atau gelap" title="Tukar Tema (Cerah / Gelap)">
+            <span id="theme-icon">🌙</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="main-content" class="main-content" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- Modal Dinamik untuk Borang CRUD & Preset -->
+  <div id="modal-overlay" class="modal-overlay" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h2 id="modal-title" class="modal-title">Borang</h2>
+        <button id="btn-modal-close" class="icon-btn" aria-label="Tutup borang">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Notifikasi Toast -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
