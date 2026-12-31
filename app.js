@@ -3,9 +3,47 @@
 
   const DRAFT_KEY = 'bajetbeli_active_draft';
   const SAVED_FALLBACK_KEY = 'bajetbeli_saved_sessions';
+  const THEME_KEY = 'bajetbeli_theme';
+  const TEXT_SIZE_KEY = 'bajetbeli_text_size';
   const DB_NAME = 'bajetbeli_db';
   const DB_VERSION = 1;
   const STORE_NAME = 'sessions';
+
+  function loadTheme() {
+    const t = localStorage.getItem(THEME_KEY);
+    return t === 'light' || t === 'dark' || t === 'high-contrast' ? t : 'high-contrast';
+  }
+
+  function applyTheme(nextTheme) {
+    const valid = nextTheme === 'light' || nextTheme === 'dark' || nextTheme === 'high-contrast' ? nextTheme : 'high-contrast';
+    document.documentElement.setAttribute('data-theme', valid);
+    try {
+      localStorage.setItem(THEME_KEY, valid);
+    } catch {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', valid === 'light' ? '#F8FAFC' : valid === 'dark' ? '#0F172A' : '#000000');
+    }
+    document.querySelectorAll('.theme-btn[data-set-theme]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.setTheme === valid));
+    });
+  }
+
+  function loadTextSize() {
+    return localStorage.getItem(TEXT_SIZE_KEY) === 'large' ? 'large' : 'normal';
+  }
+
+  function applyTextSize(nextSize) {
+    const valid = nextSize === 'large' ? 'large' : 'normal';
+    document.documentElement.setAttribute('data-text-size', valid);
+    try {
+      localStorage.setItem(TEXT_SIZE_KEY, valid);
+    } catch {}
+    const btn = document.getElementById('btn-text-size');
+    const label = document.getElementById('text-size-label');
+    if (btn) btn.setAttribute('aria-pressed', String(valid === 'large'));
+    if (label) label.textContent = valid === 'large' ? 'Besar' : 'Normal';
+  }
 
   /* ===== Utility & Integer Cents Math ===== */
   function uid(prefix = 'id') {
@@ -349,31 +387,42 @@
       .map((item) => {
         const subtotal = (Number(item.unitPriceCents) || 0) * (Number(item.qty) || 1);
         return `
-          <div class="item-card ${item.checked ? 'is-checked' : ''}" data-item-id="${escapeHtml(item.id)}">
-            <input
-              type="checkbox"
-              class="item-checkbox"
-              data-action="toggle-check"
-              data-id="${escapeHtml(item.id)}"
-              ${item.checked ? 'checked' : ''}
-              aria-label="Tandakan ${escapeHtml(item.name)} sudah masuk troli"
-            />
-            <div class="item-body" data-action="edit-item" data-id="${escapeHtml(item.id)}" title="Ketik untuk sunting">
-              <div class="item-name">${escapeHtml(item.name)}</div>
-              <div class="item-meta">${formatRM(item.unitPriceCents)} × ${item.qty}</div>
+          <article class="item-card ${item.checked ? 'is-checked' : ''}" data-item-id="${escapeHtml(item.id)}">
+            <div class="item-row-top">
+              <input
+                type="checkbox"
+                class="item-checkbox"
+                data-action="toggle-check"
+                data-id="${escapeHtml(item.id)}"
+                ${item.checked ? 'checked' : ''}
+                aria-label="Tandakan ${escapeHtml(item.name)} sudah masuk troli"
+              />
+              <div class="item-name" data-action="edit-item" data-id="${escapeHtml(item.id)}" title="Ketik untuk sunting">
+                ${escapeHtml(item.name)}
+              </div>
             </div>
-            <div class="item-right">
+
+            <div class="item-row-mid">
+              <span class="item-meta">${formatRM(item.unitPriceCents)} × ${item.qty}</span>
               <span class="item-subtotal">${formatRM(subtotal)}</span>
+            </div>
+
+            <div class="item-row-actions">
               <button
                 type="button"
-                class="item-delete-btn"
+                class="btn btn-sm btn-secondary"
+                data-action="edit-item"
+                data-id="${escapeHtml(item.id)}"
+              >✏️ Sunting</button>
+              <button
+                type="button"
+                class="btn btn-sm btn-danger"
                 data-action="delete-item"
                 data-id="${escapeHtml(item.id)}"
                 aria-label="Padam ${escapeHtml(item.name)}"
-                title="Padam"
-              >🗑️</button>
+              >🗑️ Padam</button>
             </div>
-          </div>
+          </article>
         `;
       })
       .join('');
@@ -401,24 +450,22 @@
         return `
           <article class="saved-card" data-session-id="${escapeHtml(s.id)}">
             <div class="saved-top">
-              <div>
-                <h3 class="saved-title">${escapeHtml(s.title)}</h3>
-                <div class="saved-date">${escapeHtml(formatDateDisplay(s.savedAt))} • ${(s.items || []).length} barang</div>
-              </div>
               <span class="badge ${badgeClass}">${badgeText}</span>
+              <h3 class="saved-title">${escapeHtml(s.title)}</h3>
+              <div class="saved-date">${escapeHtml(formatDateDisplay(s.savedAt))} • ${(s.items || []).length} barang</div>
             </div>
 
             <div class="saved-stats">
-              <div>
-                <span class="stat-label">Bajet</span>
+              <div class="stat-row">
+                <span class="stat-label">Bajet Asal</span>
                 <span class="stat-val">${formatRM(s.budgetCents)}</span>
               </div>
-              <div>
-                <span class="stat-label">Belanja</span>
+              <div class="stat-row">
+                <span class="stat-label">Jumlah Belanja</span>
                 <span class="stat-val">${formatRM(totalSpentCents)}</span>
               </div>
-              <div>
-                <span class="stat-label">Baki</span>
+              <div class="stat-row">
+                <span class="stat-label">Baki Tinggal</span>
                 <span class="stat-val">${formatRM(remainingCents)}</span>
               </div>
             </div>
@@ -427,7 +474,7 @@
               <button type="button" class="btn btn-sm btn-primary" data-action="load-session" data-id="${escapeHtml(s.id)}">📂 Buka</button>
               <button type="button" class="btn btn-sm btn-secondary" data-action="copy-whatsapp" data-id="${escapeHtml(s.id)}">💬 WhatsApp</button>
               <button type="button" class="btn btn-sm btn-secondary" data-action="export-csv" data-id="${escapeHtml(s.id)}">📄 CSV</button>
-              <button type="button" class="btn btn-sm btn-danger" data-action="confirm-delete-session" data-id="${escapeHtml(s.id)}">🗑️</button>
+              <button type="button" class="btn btn-sm btn-danger" data-action="confirm-delete-session" data-id="${escapeHtml(s.id)}">🗑️ Padam</button>
             </div>
           </article>
         `;
@@ -855,6 +902,17 @@
     btnInstall.hidden = true;
   });
 
+  document.querySelectorAll('.theme-btn[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.setTheme);
+    });
+  });
+
+  document.getElementById('btn-text-size')?.addEventListener('click', () => {
+    const cur = loadTextSize();
+    applyTextSize(cur === 'large' ? 'normal' : 'large');
+  });
+
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -863,6 +921,8 @@
 
   /* ===== Init ===== */
   async function init() {
+    applyTheme(loadTheme());
+    applyTextSize(loadTextSize());
     inputBudget.value = formatCentsInput(draft.budgetCents);
     if (draft.updatedAt) {
       const statusEl = document.getElementById('draft-status-text');

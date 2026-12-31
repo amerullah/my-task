@@ -1,24 +1,39 @@
 <!DOCTYPE html>
-<html lang="ms">
+<html lang="ms" data-theme="high-contrast" data-text-size="normal">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1220" />
+  <meta name="theme-color" content="#000000" />
   <meta name="description" content="BajetBeli — Aplikasi PWA luar talian untuk mengira dan menjejak bajet beli-belah di dalam kedai secara masa nyata." />
   <title>BajetBeli — Penjejak Bajet Kedai</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
+  <script>
+    (function () {
+      try {
+        var theme = localStorage.getItem('bajetbeli_theme') || 'high-contrast';
+        if (theme !== 'light' && theme !== 'dark' && theme !== 'high-contrast') theme = 'high-contrast';
+        var textSize = localStorage.getItem('bajetbeli_text_size') === 'large' ? 'large' : 'normal';
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.setAttribute('data-text-size', textSize);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) {
+          meta.setAttribute('content', theme === 'light' ? '#F8FAFC' : theme === 'dark' ? '#0F172A' : '#000000');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header & Navigation Tabs -->
+    <!-- Top Header, Display Controls & Navigation Tabs -->
     <header class="app-header">
       <div class="header-top">
         <div class="brand">
-          <img src="./icon.svg" alt="" class="brand-icon" width="32" height="32" />
-          <div>
+          <img src="./icon.svg" alt="" class="brand-icon" width="36" height="36" />
+          <div class="brand-text">
             <h1 class="brand-title">BajetBeli</h1>
             <div id="draft-status" class="draft-status" aria-live="polite">
               <span class="status-dot"></span>
@@ -29,12 +44,24 @@
         <button id="btn-install" class="btn btn-sm btn-ghost" hidden aria-label="Pasang Aplikasi">📲 Pasang</button>
       </div>
 
+      <!-- 3-Theme Switcher + Text Size Toggle -->
+      <div class="display-bar" aria-label="Tetapan Paparan">
+        <div class="theme-switcher" role="group" aria-label="Pilihan Tema">
+          <button type="button" class="theme-btn" data-set-theme="light" aria-pressed="false">☀️ Cerah</button>
+          <button type="button" class="theme-btn" data-set-theme="dark" aria-pressed="false">🌙 Gelap</button>
+          <button type="button" class="theme-btn" data-set-theme="high-contrast" aria-pressed="true">👁️ Kontras</button>
+        </div>
+        <button type="button" id="btn-text-size" class="btn btn-sm text-size-btn" aria-pressed="false" title="Tukar saiz teks Normal atau Besar">
+          Aa: <span id="text-size-label">Normal</span>
+        </button>
+      </div>
+
       <nav class="tab-nav" role="tablist" aria-label="Paparan Utama">
         <button type="button" id="tab-btn-active" class="tab-btn active" role="tab" aria-selected="true" data-tab="active">
           🛒 Sesi Aktif
         </button>
         <button type="button" id="tab-btn-history" class="tab-btn" role="tab" aria-selected="false" data-tab="history">
-          🗂️ Rekod Tersimpan <span id="saved-count-badge" class="pill-badge">0</span>
+          🗂️ Rekod <span id="saved-count-badge" class="pill-badge">0</span>
         </button>
       </nav>
     </header>
@@ -85,21 +112,19 @@
       <!-- Fast In-Store Item Entry Form -->
       <section class="card entry-card" aria-label="Tambah Barang Baru">
         <form id="form-add-item" class="entry-form" novalidate>
-          <div class="entry-row">
-            <div class="field field-grow">
-              <label for="input-item-name" class="field-label">Nama Barang</label>
-              <input
-                id="input-item-name"
-                class="input"
-                type="text"
-                placeholder="Contoh: Ayam segar / Beras"
-                autocomplete="off"
-                required
-              />
-            </div>
+          <div class="field">
+            <label for="input-item-name" class="field-label">Nama Barang</label>
+            <input
+              id="input-item-name"
+              class="input"
+              type="text"
+              placeholder="Contoh: Ayam segar / Beras"
+              autocomplete="off"
+              required
+            />
           </div>
 
-          <div class="entry-row">
+          <div class="entry-pair">
             <div class="field field-price">
               <label for="input-item-price" class="field-label">Harga (RM)</label>
               <input
@@ -130,11 +155,11 @@
                 <button type="button" id="btn-qty-plus" class="qty-btn" aria-label="Tambahkan kuantiti">+</button>
               </div>
             </div>
-
-            <button type="submit" id="btn-add-item" class="btn btn-primary btn-add">
-              + Tambah
-            </button>
           </div>
+
+          <button type="submit" id="btn-add-item" class="btn btn-primary btn-add-full">
+            + Tambah Barang
+          </button>
         </form>
       </section>
 
@@ -167,9 +192,9 @@
             <p class="section-sub">Eksport atau import semua rekod tersimpan (JSON).</p>
           </div>
           <div class="backup-btns">
-            <button type="button" id="btn-export-json" class="btn btn-sm btn-secondary">⬇️ Eksport</button>
-            <label class="btn btn-sm btn-secondary file-label">
-              ⬆️ Import
+            <button type="button" id="btn-export-json" class="btn btn-secondary">⬇️ Eksport JSON</button>
+            <label class="btn btn-secondary file-label">
+              ⬆️ Import JSON
               <input type="file" id="input-import-json" accept="application/json,.json" hidden />
             </label>
           </div>
