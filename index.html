@@ -9,6 +9,19 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('my_task_theme') || 'system';
+        var isDark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var resolved = isDark ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', resolved);
+        document.documentElement.setAttribute('data-theme-pref', pref);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0f172a' : '#0f766e');
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -61,6 +74,11 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="theme-segmented" role="group" aria-label="Pilihan Tema">
+          <button type="button" class="theme-seg-btn" data-set-theme="light" title="Tema Cerah">☀️ Cerah</button>
+          <button type="button" class="theme-seg-btn" data-set-theme="dark" title="Tema Gelap">🌙 Gelap</button>
+          <button type="button" class="theme-seg-btn" data-set-theme="system" title="Ikut Sistem">🖥️ Auto</button>
+        </div>
         <div class="save-status" id="save-status">
           <span class="status-dot"></span>
           <span>Disimpan automatik</span>
@@ -80,14 +98,39 @@
             <span>📲</span>
             <span class="hide-xs">Pasang App</span>
           </button>
-          <button id="btn-theme-toggle" class="icon-btn" aria-label="Tukar tema cerah atau gelap" title="Tukar Tema (Cerah / Gelap)">
+          <button id="btn-theme-toggle" class="btn btn-sm theme-pill-btn" aria-label="Tukar tema cerah, gelap atau auto" title="Tukar Tema (Cerah / Gelap / Auto)">
             <span id="theme-icon">🌙</span>
+            <span id="theme-label" class="hide-xs">Tema</span>
           </button>
         </div>
       </header>
 
       <main id="main-content" class="main-content" tabindex="-1"></main>
     </div>
+
+    <!-- Navigasi Bawah untuk Mudah Alih -->
+    <nav class="bottom-nav" id="bottom-nav" aria-label="Navigasi Pantas">
+      <button class="bottom-nav-item active" data-view="dashboard">
+        <span class="bottom-nav-icon">📊</span>
+        <span class="bottom-nav-label">Pemuka</span>
+      </button>
+      <button class="bottom-nav-item" data-view="tasks">
+        <span class="bottom-nav-icon">✅</span>
+        <span class="bottom-nav-label">Tugasan</span>
+      </button>
+      <button class="bottom-nav-item" data-view="shopping">
+        <span class="bottom-nav-icon">🛒</span>
+        <span class="bottom-nav-label">Beli</span>
+      </button>
+      <button class="bottom-nav-item" data-view="travel">
+        <span class="bottom-nav-icon">✈️</span>
+        <span class="bottom-nav-label">Travel</span>
+      </button>
+      <button class="bottom-nav-item" data-view="presets">
+        <span class="bottom-nav-icon">♻️</span>
+        <span class="bottom-nav-label">Preset</span>
+      </button>
+    </nav>
   </div>
 
   <!-- Modal Dinamik untuk Borang CRUD & Preset -->

@@ -176,11 +176,30 @@ export function saveState(state) {
 }
 
 export function loadTheme() {
-  return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+  return 'system';
 }
 
 export function saveTheme(theme) {
   localStorage.setItem(THEME_KEY, theme);
+}
+
+export function resolveTheme(pref) {
+  if (pref === 'dark' || pref === 'light') return pref;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+const VIEW_MODE_KEY = 'my_task_view_mode';
+
+export function loadViewMode() {
+  const saved = localStorage.getItem(VIEW_MODE_KEY);
+  if (saved === 'cards' || saved === 'table') return saved;
+  return 'auto';
+}
+
+export function saveViewMode(mode) {
+  localStorage.setItem(VIEW_MODE_KEY, mode);
 }
 
 export function exportJSON(state) {

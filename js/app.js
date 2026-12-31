@@ -5,6 +5,9 @@ import {
   saveState,
   loadTheme,
   saveTheme,
+  resolveTheme,
+  loadViewMode,
+  saveViewMode,
   exportJSON,
   toCSV
 } from './store.js';
@@ -21,6 +24,7 @@ import {
 
 let state = loadState();
 let theme = loadTheme();
+let viewMode = loadViewMode();
 let currentView = 'dashboard';
 let deferredPrompt = null;
 
@@ -28,8 +32,10 @@ const filters = {
   taskQuery: '',
   taskStatus: 'SEMUA',
   taskPriority: 'SEMUA',
+  taskSort: 'default',
   shopQuery: '',
   shopCategory: 'SEMUA',
+  shopHideBought: false,
   travelTab: 'itinerary'
 };
 
@@ -51,12 +57,38 @@ const modalOverlayEl = document.getElementById('modal-overlay');
 const modalTitleEl = document.getElementById('modal-title');
 const modalBodyEl = document.getElementById('modal-body');
 
+function syncThemeUI() {
+  const resolved = resolveTheme(theme);
+  document.documentElement.setAttribute('data-theme', resolved);
+  document.documentElement.setAttribute('data-theme-pref', theme);
+
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0f172a' : '#0f766e');
+
+  const iconEl = document.getElementById('theme-icon');
+  const labelEl = document.getElementById('theme-label');
+  if (iconEl && labelEl) {
+    if (theme === 'dark') {
+      iconEl.textContent = '🌙';
+      labelEl.textContent = 'Gelap';
+    } else if (theme === 'light') {
+      iconEl.textContent = '☀️';
+      labelEl.textContent = 'Cerah';
+    } else {
+      iconEl.textContent = '🖥️';
+      labelEl.textContent = 'Auto';
+    }
+  }
+
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.setTheme === theme);
+  });
+}
+
 function applyTheme(nextTheme) {
   theme = nextTheme;
-  document.documentElement.setAttribute('data-theme', theme);
-  const iconEl = document.getElementById('theme-icon');
-  if (iconEl) iconEl.textContent = theme === 'dark' ? '☀️' : '🌙';
   saveTheme(theme);
+  syncThemeUI();
 }
 
 function toast(msg) {
@@ -105,7 +137,7 @@ function navigate(view) {
   if (!VIEW_TITLES[view]) return;
   currentView = view;
   pageTitleEl.textContent = VIEW_TITLES[view];
-  document.querySelectorAll('.nav-item').forEach((btn) => {
+  document.querySelectorAll('.nav-item, .bottom-nav-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
   closeDrawer();
@@ -140,7 +172,7 @@ function render() {
   const selStart = document.activeElement?.selectionStart;
 
   if (currentView === 'dashboard') mainEl.innerHTML = renderDashboard(state);
-  else if (currentView === 'tasks') mainEl.innerHTML = renderTasks(state, filters);
+  else if (currentView === 'tasks') mainEl.innerHTML = renderTasks(state, filters, viewMode);
   else if (currentView === 'shopping') mainEl.innerHTML = renderShopping(state, filters);
   else if (currentView === 'travel') mainEl.innerHTML = renderTravel(state, filters);
   else if (currentView === 'presets') mainEl.innerHTML = renderPresets(state);
@@ -464,8 +496,18 @@ document.getElementById('nav-list').addEventListener('click', (e) => {
   if (btn?.dataset.view) navigate(btn.dataset.view);
 });
 
+document.getElementById('bottom-nav')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.bottom-nav-item');
+  if (btn?.dataset.view) navigate(btn.dataset.view);
+});
+
 document.getElementById('btn-theme-toggle').addEventListener('click', () => {
-  applyTheme(theme === 'dark' ? 'light' : 'dark');
+  const order = ['light', 'dark', 'system'];
+  const next = order[(order.indexOf(theme) + 1) % order.length];
+  applyTheme(next);
+  if (currentView === 'settings') render();
+  const names = { light: 'Mod Cerah', dark: 'Mod Gelap', system: 'Ikut Sistem (Auto)' };
+  toast(`Tema: ${names[next]}`);
 });
 
 document.getElementById('btn-install-app').addEventListener('click', triggerInstall);
@@ -475,6 +517,13 @@ modalOverlayEl.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
+  const themeBtn = e.target.closest('[data-set-theme]');
+  if (themeBtn) {
+    applyTheme(themeBtn.dataset.setTheme);
+    if (currentView === 'settings') render();
+    return;
+  }
+
   const navBtn = e.target.closest('[data-nav]');
   if (navBtn) {
     navigate(navBtn.dataset.nav);
@@ -489,6 +538,20 @@ document.addEventListener('click', (e) => {
   if (action === 'close-modal') closeModal();
   else if (action === 'toggle-theme') {
     applyTheme(theme === 'dark' ? 'light' : 'dark');
+    render();
+  }
+  else if (action === 'set-view-mode') {
+    viewMode = actEl.dataset.mode;
+    saveViewMode(viewMode);
+    render();
+  }
+  else if (action === 'quick-task-filter') {
+    filters.taskStatus = actEl.dataset.status || 'SEMUA';
+    filters.taskPriority = actEl.dataset.prio || 'SEMUA';
+    render();
+  }
+  else if (action === 'toggle-hide-bought') {
+    filters.shopHideBought = actEl.dataset.hide === '1';
     render();
   }
   else if (action === 'install-app') triggerInstall();
@@ -625,6 +688,9 @@ document.addEventListener('change', (e) => {
   } else if (el.id === 'task-prio-filter') {
     filters.taskPriority = el.value;
     render();
+  } else if (el.id === 'task-sort') {
+    filters.taskSort = el.value;
+    render();
   } else if (el.id === 'shop-cat-filter') {
     filters.shopCategory = el.value;
     render();
@@ -750,6 +816,19 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
+
+window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (theme === 'system') syncThemeUI();
+});
+
+let lastMobile = window.innerWidth <= 768;
+window.addEventListener('resize', () => {
+  const nowMobile = window.innerWidth <= 768;
+  if (nowMobile !== lastMobile) {
+    lastMobile = nowMobile;
+    if (currentView === 'tasks' && viewMode === 'auto') render();
+  }
+});
 
 applyTheme(theme);
 updateBadges();

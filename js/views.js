@@ -19,37 +19,57 @@ function priorityBadge(priority) {
   return 'badge-neutral';
 }
 
+function priorityRank(priority) {
+  if (priority === 'Tinggi') return 0;
+  if (priority === 'Sederhana') return 1;
+  return 2;
+}
+
+function dueBadge(dueDate, status) {
+  if (!dueDate || status === 'Selesai') return '';
+  const today = new Date().toISOString().slice(0, 10);
+  if (dueDate < today) return '<span class="badge badge-danger">Tertunggak</span>';
+  if (dueDate === today) return '<span class="badge badge-warning">Hari Ini</span>';
+  return '';
+}
+
 export function renderDashboard(state) {
   const activeTasks = state.tasks.filter((t) => t.status !== 'Selesai');
   const doneTasks = state.tasks.filter((t) => t.status === 'Selesai');
+  const taskPct = state.tasks.length ? Math.round((doneTasks.length / state.tasks.length) * 100) : 0;
+
   const pendingShop = state.shopping.filter((s) => !s.bought);
   const estTotal = pendingShop.reduce((sum, s) => sum + (Number(s.price) || 0), 0);
+
   const activeTrip = state.trips.find((t) => t.id === state.activeTripId) || state.trips[0];
   const packedCount = activeTrip ? activeTrip.packing.filter((p) => p.packed).length : 0;
   const totalPack = activeTrip ? activeTrip.packing.length : 0;
+  const packPct = totalPack ? Math.round((packedCount / totalPack) * 100) : 0;
 
   return `
     <section class="kpi-grid">
-      <div class="kpi-card">
+      <button type="button" class="kpi-card is-clickable" data-nav="tasks">
         <span class="kpi-label">Tugasan Aktif</span>
         <span class="kpi-value">${activeTasks.length}</span>
-        <span class="kpi-sub">${doneTasks.length} daripada ${state.tasks.length} selesai</span>
-      </div>
-      <div class="kpi-card">
+        <span class="kpi-sub">${doneTasks.length}/${state.tasks.length} selesai (${taskPct}%)</span>
+        <div class="progress-bar"><div class="progress-fill" style="width:${taskPct}%"></div></div>
+      </button>
+      <button type="button" class="kpi-card is-clickable" data-nav="shopping">
         <span class="kpi-label">Perlu Dibeli</span>
         <span class="kpi-value">${pendingShop.length}</span>
         <span class="kpi-sub">Anggaran RM ${estTotal.toFixed(2)}</span>
-      </div>
-      <div class="kpi-card">
+      </button>
+      <button type="button" class="kpi-card is-clickable" data-nav="travel">
         <span class="kpi-label">Pek Melancong</span>
         <span class="kpi-value">${packedCount}/${totalPack}</span>
         <span class="kpi-sub">${activeTrip ? escapeHtml(activeTrip.name) : 'Tiada trip aktif'}</span>
-      </div>
-      <div class="kpi-card">
+        <div class="progress-bar"><div class="progress-fill" style="width:${packPct}%"></div></div>
+      </button>
+      <button type="button" class="kpi-card is-clickable" data-nav="presets">
         <span class="kpi-label">Preset Tersimpan</span>
         <span class="kpi-value">${state.presets.length}</span>
         <span class="kpi-sub">Sedia untuk diguna semula</span>
-      </div>
+      </button>
     </section>
 
     <section class="card">
@@ -82,6 +102,7 @@ export function renderDashboard(state) {
                       <div class="item-meta">
                         <span class="badge ${statusBadge(t.status)}">${escapeHtml(t.status)}</span>
                         <span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span>
+                        ${dueBadge(t.dueDate, t.status)}
                         ${t.dueDate ? `<span>📅 ${escapeHtml(t.dueDate)}</span>` : ''}
                       </div>
                     </div>
@@ -122,32 +143,58 @@ export function renderDashboard(state) {
   `;
 }
 
-export function renderTasks(state, filters) {
+export function renderTasks(state, filters, viewMode = 'auto') {
   const q = (filters.taskQuery || '').toLowerCase();
   const statusFilter = filters.taskStatus || 'SEMUA';
   const prioFilter = filters.taskPriority || 'SEMUA';
+  const sortBy = filters.taskSort || 'default';
 
-  const filtered = state.tasks.filter((t) => {
+  const isMobile = window.innerWidth <= 768;
+  const effectiveMode = viewMode === 'auto' ? (isMobile ? 'cards' : 'table') : viewMode;
+
+  let filtered = state.tasks.filter((t) => {
     const matchQ = !q || t.title.toLowerCase().includes(q) || (t.category || '').toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q);
-    const matchS = statusFilter === 'SEMUA' || t.status === statusFilter;
+    const matchS = statusFilter === 'SEMUA'
+      ? true
+      : statusFilter === 'AKTIF'
+        ? t.status !== 'Selesai'
+        : t.status === statusFilter;
     const matchP = prioFilter === 'SEMUA' || t.priority === prioFilter;
     return matchQ && matchS && matchP;
   });
 
+  if (sortBy === 'priority') {
+    filtered = [...filtered].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
+  } else if (sortBy === 'dueDate') {
+    filtered = [...filtered].sort((a, b) => (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31'));
+  }
+
   return `
     <section class="card">
       <div class="card-header">
-        <h2 class="card-title">Pengurusan Tugasan</h2>
+        <h2 class="card-title">Pengurusan Tugasan (${filtered.length})</h2>
         <div class="toolbar">
-          <button class="btn btn-sm" data-action="save-tasks-preset" title="Simpan tugasan semasa sebagai preset">💾 Simpan Preset</button>
-          <button class="btn btn-primary btn-sm" data-action="open-task-modal">+ Tugasan Baru</button>
+          <div class="view-toggle" role="group" aria-label="Mod Paparan Tugasan">
+            <button type="button" class="view-toggle-btn ${effectiveMode === 'cards' ? 'active' : ''}" data-action="set-view-mode" data-mode="cards" title="Paparan Kad">🗂️ Kad</button>
+            <button type="button" class="view-toggle-btn ${effectiveMode === 'table' ? 'active' : ''}" data-action="set-view-mode" data-mode="table" title="Paparan Jadual">📋 Jadual</button>
+          </div>
+          <button class="btn btn-sm" data-action="save-tasks-preset" title="Simpan tugasan semasa sebagai preset">💾 Preset</button>
+          <button class="btn btn-primary btn-sm" data-action="open-task-modal">+ Tugasan</button>
         </div>
+      </div>
+
+      <div class="chip-bar" role="group" aria-label="Tapis Pantas">
+        <button type="button" class="chip-btn ${statusFilter === 'SEMUA' && prioFilter === 'SEMUA' ? 'active' : ''}" data-action="quick-task-filter" data-status="SEMUA" data-prio="SEMUA">Semua</button>
+        <button type="button" class="chip-btn ${statusFilter === 'AKTIF' && prioFilter === 'SEMUA' ? 'active' : ''}" data-action="quick-task-filter" data-status="AKTIF" data-prio="SEMUA">Aktif</button>
+        <button type="button" class="chip-btn ${prioFilter === 'Tinggi' ? 'active' : ''}" data-action="quick-task-filter" data-status="AKTIF" data-prio="Tinggi">🔥 Keutamaan Tinggi</button>
+        <button type="button" class="chip-btn ${statusFilter === 'Selesai' ? 'active' : ''}" data-action="quick-task-filter" data-status="Selesai" data-prio="SEMUA">✅ Selesai</button>
       </div>
 
       <div class="toolbar" style="margin-bottom: 0.9rem;">
         <input type="search" class="input toolbar-grow" id="task-search" placeholder="Cari tugasan, kategori atau catatan..." value="${escapeHtml(filters.taskQuery || '')}" />
         <select class="select toolbar-select" id="task-status-filter" aria-label="Tapis status">
           <option value="SEMUA" ${statusFilter === 'SEMUA' ? 'selected' : ''}>Semua Status</option>
+          <option value="AKTIF" ${statusFilter === 'AKTIF' ? 'selected' : ''}>Aktif Sahaja</option>
           <option value="Belum Mula" ${statusFilter === 'Belum Mula' ? 'selected' : ''}>Belum Mula</option>
           <option value="Dalam Proses" ${statusFilter === 'Dalam Proses' ? 'selected' : ''}>Dalam Proses</option>
           <option value="Selesai" ${statusFilter === 'Selesai' ? 'selected' : ''}>Selesai</option>
@@ -158,54 +205,93 @@ export function renderTasks(state, filters) {
           <option value="Sederhana" ${prioFilter === 'Sederhana' ? 'selected' : ''}>Sederhana</option>
           <option value="Rendah" ${prioFilter === 'Rendah' ? 'selected' : ''}>Rendah</option>
         </select>
+        <select class="select toolbar-select" id="task-sort" aria-label="Susun tugasan">
+          <option value="default" ${sortBy === 'default' ? 'selected' : ''}>Susun: Terkini</option>
+          <option value="priority" ${sortBy === 'priority' ? 'selected' : ''}>Susun: Keutamaan</option>
+          <option value="dueDate" ${sortBy === 'dueDate' ? 'selected' : ''}>Susun: Tarikh Akhir</option>
+        </select>
       </div>
 
       ${filtered.length === 0
         ? '<div class="empty-state">Tiada tugasan sepadan dengan carian anda.</div>'
-        : `<div class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Selesai</th>
-                  <th>Tugasan</th>
-                  <th>Kategori</th>
-                  <th>Keutamaan</th>
-                  <th>Status</th>
-                  <th>Tarikh</th>
-                  <th>Tindakan</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${filtered.map((t) => `
-                  <tr>
-                    <td>
-                      <input type="checkbox" class="item-check" data-action="toggle-task" data-id="${t.id}" ${t.status === 'Selesai' ? 'checked' : ''} aria-label="Tandakan selesai" />
-                    </td>
-                    <td>
-                      <div style="font-weight:600; ${t.status === 'Selesai' ? 'text-decoration:line-through;opacity:0.7;' : ''}">${escapeHtml(t.title)}</div>
-                      ${t.notes ? `<div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t.notes)}</div>` : ''}
-                    </td>
-                    <td><span class="badge badge-neutral">${escapeHtml(t.category || 'Umum')}</span></td>
-                    <td><span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span></td>
-                    <td>
-                      <select class="select" style="padding:0.25rem 0.45rem;font-size:0.8rem;min-width:115px;" data-action="change-task-status" data-id="${t.id}" aria-label="Ubah status tugasan">
-                        <option value="Belum Mula" ${t.status === 'Belum Mula' ? 'selected' : ''}>Belum Mula</option>
-                        <option value="Dalam Proses" ${t.status === 'Dalam Proses' ? 'selected' : ''}>Dalam Proses</option>
-                        <option value="Selesai" ${t.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
-                      </select>
-                    </td>
-                    <td>${escapeHtml(t.dueDate || '-')}</td>
-                    <td>
-                      <div class="row-actions">
-                        <button class="btn btn-sm" data-action="edit-task" data-id="${t.id}" title="Sunting">✏️</button>
-                        <button class="btn btn-sm btn-danger" data-action="delete-task" data-id="${t.id}" title="Padam">🗑️</button>
+        : effectiveMode === 'cards'
+          ? `<div class="task-cards">
+              ${filtered.map((t) => `
+                <div class="task-card ${t.status === 'Selesai' ? 'is-done' : ''}">
+                  <div class="item-main">
+                    <input type="checkbox" class="item-check" data-action="toggle-task" data-id="${t.id}" ${t.status === 'Selesai' ? 'checked' : ''} aria-label="Tandakan selesai" />
+                    <div style="min-width:0;flex:1;">
+                      <div class="item-title">${escapeHtml(t.title)}</div>
+                      ${t.notes ? `<div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.15rem;">${escapeHtml(t.notes)}</div>` : ''}
+                      <div class="item-meta">
+                        <span class="badge badge-neutral">${escapeHtml(t.category || 'Umum')}</span>
+                        <span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span>
+                        ${dueBadge(t.dueDate, t.status)}
+                        ${t.dueDate ? `<span>📅 ${escapeHtml(t.dueDate)}</span>` : ''}
                       </div>
-                    </td>
+                    </div>
+                  </div>
+                  <div class="task-card-footer">
+                    <select class="select" style="padding:0.25rem 0.45rem;font-size:0.78rem;max-width:135px;" data-action="change-task-status" data-id="${t.id}" aria-label="Ubah status tugasan">
+                      <option value="Belum Mula" ${t.status === 'Belum Mula' ? 'selected' : ''}>Belum Mula</option>
+                      <option value="Dalam Proses" ${t.status === 'Dalam Proses' ? 'selected' : ''}>Dalam Proses</option>
+                      <option value="Selesai" ${t.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
+                    </select>
+                    <div class="row-actions">
+                      <button class="btn btn-sm" data-action="edit-task" data-id="${t.id}" title="Sunting">✏️</button>
+                      <button class="btn btn-sm btn-danger" data-action="delete-task" data-id="${t.id}" title="Padam">🗑️</button>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>`
+          : `<div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Selesai</th>
+                    <th>Tugasan</th>
+                    <th>Kategori</th>
+                    <th>Keutamaan</th>
+                    <th>Status</th>
+                    <th>Tarikh</th>
+                    <th>Tindakan</th>
                   </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>`
+                </thead>
+                <tbody>
+                  ${filtered.map((t) => `
+                    <tr>
+                      <td>
+                        <input type="checkbox" class="item-check" data-action="toggle-task" data-id="${t.id}" ${t.status === 'Selesai' ? 'checked' : ''} aria-label="Tandakan selesai" />
+                      </td>
+                      <td>
+                        <div style="font-weight:600; ${t.status === 'Selesai' ? 'text-decoration:line-through;opacity:0.7;' : ''}">${escapeHtml(t.title)}</div>
+                        ${t.notes ? `<div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t.notes)}</div>` : ''}
+                      </td>
+                      <td><span class="badge badge-neutral">${escapeHtml(t.category || 'Umum')}</span></td>
+                      <td><span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span></td>
+                      <td>
+                        <select class="select" style="padding:0.25rem 0.45rem;font-size:0.8rem;min-width:115px;" data-action="change-task-status" data-id="${t.id}" aria-label="Ubah status tugasan">
+                          <option value="Belum Mula" ${t.status === 'Belum Mula' ? 'selected' : ''}>Belum Mula</option>
+                          <option value="Dalam Proses" ${t.status === 'Dalam Proses' ? 'selected' : ''}>Dalam Proses</option>
+                          <option value="Selesai" ${t.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
+                        </select>
+                      </td>
+                      <td>
+                        <div>${escapeHtml(t.dueDate || '-')}</div>
+                        ${dueBadge(t.dueDate, t.status)}
+                      </td>
+                      <td>
+                        <div class="row-actions">
+                          <button class="btn btn-sm" data-action="edit-task" data-id="${t.id}" title="Sunting">✏️</button>
+                          <button class="btn btn-sm btn-danger" data-action="delete-task" data-id="${t.id}" title="Padam">🗑️</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>`
       }
     </section>
   `;
@@ -214,33 +300,37 @@ export function renderTasks(state, filters) {
 export function renderShopping(state, filters) {
   const q = (filters.shopQuery || '').toLowerCase();
   const catFilter = filters.shopCategory || 'SEMUA';
+  const hideBought = Boolean(filters.shopHideBought);
   const categories = [...new Set(state.shopping.map((s) => s.category || 'Umum'))];
 
-  const filtered = state.shopping.filter((s) => {
-    const matchQ = !q || s.name.toLowerCase().includes(q) || (s.store || '').toLowerCase().includes(q);
-    const matchC = catFilter === 'SEMUA' || (s.category || 'Umum') === catFilter;
-    return matchQ && matchC;
-  });
+  const filtered = state.shopping
+    .filter((s) => {
+      const matchQ = !q || s.name.toLowerCase().includes(q) || (s.store || '').toLowerCase().includes(q);
+      const matchC = catFilter === 'SEMUA' || (s.category || 'Umum') === catFilter;
+      const matchB = !hideBought || !s.bought;
+      return matchQ && matchC && matchB;
+    })
+    .sort((a, b) => Number(a.bought) - Number(b.bought));
 
   const pendingTotal = state.shopping.filter((s) => !s.bought).reduce((sum, s) => sum + (Number(s.price) || 0), 0);
   const boughtCount = state.shopping.filter((s) => s.bought).length;
 
   return `
-    <section class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+    <section class="kpi-grid-3">
       <div class="kpi-card">
-        <span class="kpi-label">Belum Dibeli</span>
+        <span class="kpi-label">Belum Beli</span>
         <span class="kpi-value">${state.shopping.length - boughtCount}</span>
-        <span class="kpi-sub">Item dalam senarai</span>
+        <span class="kpi-sub">Item aktif</span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">Sudah Dibeli</span>
+        <span class="kpi-label">Sudah Beli</span>
         <span class="kpi-value">${boughtCount}</span>
-        <span class="kpi-sub">Selesai dibeli</span>
+        <span class="kpi-sub">Selesai</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Anggaran Baki</span>
         <span class="kpi-value">RM ${pendingTotal.toFixed(2)}</span>
-        <span class="kpi-sub">Jumlah belum dibeli</span>
+        <span class="kpi-sub">Baki belanja</span>
       </div>
     </section>
 
@@ -248,10 +338,15 @@ export function renderShopping(state, filters) {
       <div class="card-header">
         <h2 class="card-title">Senarai Barang Perlu Dibeli</h2>
         <div class="toolbar">
-          <button class="btn btn-sm" data-action="save-shopping-preset">💾 Simpan Preset</button>
-          <button class="btn btn-sm" data-action="clear-bought">🧹 Bersih Sudah Beli</button>
-          <button class="btn btn-primary btn-sm" data-action="open-shopping-modal">+ Tambah Barang</button>
+          <button class="btn btn-sm" data-action="save-shopping-preset">💾 Preset</button>
+          <button class="btn btn-sm" data-action="clear-bought">🧹 Bersih Selesai</button>
+          <button class="btn btn-primary btn-sm" data-action="open-shopping-modal">+ Tambah</button>
         </div>
+      </div>
+
+      <div class="chip-bar">
+        <button type="button" class="chip-btn ${!hideBought ? 'active' : ''}" data-action="toggle-hide-bought" data-hide="0">Semua (${state.shopping.length})</button>
+        <button type="button" class="chip-btn ${hideBought ? 'active' : ''}" data-action="toggle-hide-bought" data-hide="1">Belum Beli Sahaja (${state.shopping.length - boughtCount})</button>
       </div>
 
       <div class="toolbar" style="margin-bottom: 0.9rem;">
@@ -307,7 +402,16 @@ export function renderTravel(state, filters) {
   }
 
   const packedCount = trip.packing.filter((p) => p.packed).length;
+  const totalPack = trip.packing.length;
+  const packPct = totalPack ? Math.round((packedCount / totalPack) * 100) : 0;
+
   const sortedItin = [...trip.itinerary].sort((a, b) => (a.day - b.day) || String(a.time).localeCompare(String(b.time)));
+  const dayGroups = sortedItin.reduce((acc, item) => {
+    const d = item.day || 1;
+    if (!acc[d]) acc[d] = [];
+    acc[d].push(item);
+    return acc;
+  }, {});
 
   return `
     <section class="card">
@@ -324,72 +428,68 @@ export function renderTravel(state, filters) {
       <div class="item-meta" style="margin-top:0;">
         <span>📍 <strong>${escapeHtml(trip.destination)}</strong></span>
         <span>• 📅 ${escapeHtml(trip.startDate || '-')} hingga ${escapeHtml(trip.endDate || '-')}</span>
-        <span>• 🎒 Pek: ${packedCount}/${trip.packing.length}</span>
+        <span>• 🎒 Pek: ${packedCount}/${totalPack} (${packPct}%)</span>
       </div>
+      <div class="progress-bar" style="margin-top:0.55rem;"><div class="progress-fill" style="width:${packPct}%"></div></div>
       ${trip.notes ? `<p style="margin:0.5rem 0 0;font-size:0.86rem;color:var(--text-muted);">${escapeHtml(trip.notes)}</p>` : ''}
     </section>
 
     <section class="card">
       <div class="tabs">
         <button class="tab-btn ${tab === 'itinerary' ? 'active' : ''}" data-action="travel-tab" data-tab="itinerary">🗓️ Itinerari (${trip.itinerary.length})</button>
-        <button class="tab-btn ${tab === 'packing' ? 'active' : ''}" data-action="travel-tab" data-tab="packing">🎒 Senarai Bawaan / Pek (${packedCount}/${trip.packing.length})</button>
+        <button class="tab-btn ${tab === 'packing' ? 'active' : ''}" data-action="travel-tab" data-tab="packing">🎒 Senarai Bawaan (${packedCount}/${totalPack})</button>
       </div>
 
       ${tab === 'itinerary' ? `
         <div class="card-header">
           <h3 class="card-title">Jadual Perjalanan</h3>
           <div class="toolbar">
-            <button class="btn btn-sm" data-action="save-itinerary-preset">💾 Simpan Preset Itinerari</button>
+            <button class="btn btn-sm" data-action="save-itinerary-preset">💾 Preset Itinerari</button>
             <button class="btn btn-primary btn-sm" data-action="open-itinerary-modal">+ Aktiviti</button>
           </div>
         </div>
         ${sortedItin.length === 0
           ? '<div class="empty-state">Belum ada aktiviti itinerari.</div>'
-          : `<div class="table-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Hari</th>
-                    <th>Masa</th>
-                    <th>Aktiviti</th>
-                    <th>Lokasi</th>
-                    <th>Tindakan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${sortedItin.map((it) => `
-                    <tr>
-                      <td><span class="badge badge-info">Hari ${it.day}</span></td>
-                      <td>${escapeHtml(it.time || '-')}</td>
-                      <td>
-                        <div style="font-weight:600;">${escapeHtml(it.activity)}</div>
-                        ${it.notes ? `<div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(it.notes)}</div>` : ''}
-                      </td>
-                      <td>${escapeHtml(it.location || '-')}</td>
-                      <td>
-                        <div class="row-actions">
-                          <button class="btn btn-sm" data-action="edit-itinerary" data-id="${it.id}">✏️</button>
-                          <button class="btn btn-sm btn-danger" data-action="delete-itinerary" data-id="${it.id}">🗑️</button>
+          : `<div class="timeline-groups">
+              ${Object.entries(dayGroups).map(([day, items]) => `
+                <div>
+                  <h4 class="timeline-day-title">📅 Hari ${escapeHtml(day)}</h4>
+                  <div class="item-list">
+                    ${items.map((it) => `
+                      <div class="list-row">
+                        <div class="item-main">
+                          <span class="timeline-time">${escapeHtml(it.time || '--:--')}</span>
+                          <div style="min-width:0;">
+                            <div class="item-title">${escapeHtml(it.activity)}</div>
+                            <div class="item-meta">
+                              ${it.location ? `<span>📍 ${escapeHtml(it.location)}</span>` : ''}
+                              ${it.notes ? `<span>• ${escapeHtml(it.notes)}</span>` : ''}
+                            </div>
+                          </div>
                         </div>
-                      </td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
+                        <div class="row-actions">
+                          <button class="btn btn-sm" data-action="edit-itinerary" data-id="${it.id}" title="Sunting">✏️</button>
+                          <button class="btn btn-sm btn-danger" data-action="delete-itinerary" data-id="${it.id}" title="Padam">🗑️</button>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              `).join('')}
             </div>`
         }
       ` : `
         <div class="card-header">
           <h3 class="card-title">Barang Untuk Dibawa</h3>
           <div class="toolbar">
-            <button class="btn btn-sm" data-action="save-packing-preset">💾 Simpan Preset Pek</button>
+            <button class="btn btn-sm" data-action="save-packing-preset">💾 Preset Pek</button>
             <button class="btn btn-primary btn-sm" data-action="open-packing-modal">+ Barang Pek</button>
           </div>
         </div>
         ${trip.packing.length === 0
           ? '<div class="empty-state">Belum ada barang dalam senarai bawaan.</div>'
           : `<div class="item-list">
-              ${trip.packing.map((p) => `
+              ${[...trip.packing].sort((a, b) => Number(a.packed) - Number(b.packed)).map((p) => `
                 <div class="list-row ${p.packed ? 'is-done' : ''}">
                   <div class="item-main">
                     <input type="checkbox" class="item-check" data-action="toggle-packing" data-id="${p.id}" ${p.packed ? 'checked' : ''} aria-label="Tandakan sudah pek" />
@@ -402,8 +502,8 @@ export function renderTravel(state, filters) {
                     </div>
                   </div>
                   <div class="row-actions">
-                    <button class="btn btn-sm" data-action="edit-packing" data-id="${p.id}">✏️</button>
-                    <button class="btn btn-sm btn-danger" data-action="delete-packing" data-id="${p.id}">🗑️</button>
+                    <button class="btn btn-sm" data-action="edit-packing" data-id="${p.id}" title="Sunting">✏️</button>
+                    <button class="btn btn-sm btn-danger" data-action="delete-packing" data-id="${p.id}" title="Padam">🗑️</button>
                   </div>
                 </div>
               `).join('')}
@@ -456,7 +556,7 @@ export function renderPresets(state) {
   `;
 }
 
-export function renderSettings(theme) {
+export function renderSettings(themePref) {
   return `
     <div class="grid-2">
       <section class="card">
@@ -464,14 +564,16 @@ export function renderSettings(theme) {
           <h2 class="card-title">Paparan &amp; Aplikasi</h2>
         </div>
         <div class="item-list">
-          <div class="list-row">
+          <div class="list-row" style="flex-wrap:wrap;align-items:center;">
             <div>
               <div class="item-title">Tema Aplikasi</div>
-              <div class="item-meta">Pilih mod Cerah atau Gelap (disimpan automatik).</div>
+              <div class="item-meta">Pilih Cerah, Gelap, atau ikut tetapan peranti.</div>
             </div>
-            <button class="btn btn-sm" data-action="toggle-theme">
-              ${theme === 'dark' ? '☀️ Mod Cerah' : '🌙 Mod Gelap'}
-            </button>
+            <div class="theme-segmented theme-segmented--inline" role="group" aria-label="Pilihan Tema">
+              <button type="button" class="theme-seg-btn ${themePref === 'light' ? 'active' : ''}" data-set-theme="light">☀️ Cerah</button>
+              <button type="button" class="theme-seg-btn ${themePref === 'dark' ? 'active' : ''}" data-set-theme="dark">🌙 Gelap</button>
+              <button type="button" class="theme-seg-btn ${themePref === 'system' ? 'active' : ''}" data-set-theme="system">🖥️ Auto</button>
+            </div>
           </div>
           <div class="list-row">
             <div>
