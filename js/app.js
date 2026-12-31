@@ -5,6 +5,9 @@ import {
   saveState,
   loadTheme,
   saveTheme,
+  resolveTheme,
+  loadViewMode,
+  saveViewMode,
   exportJSON,
   toCSV
 } from './store.js';
@@ -21,24 +24,34 @@ import {
 
 let state = loadState();
 let theme = loadTheme();
+let viewMode = loadViewMode();
 let currentView = 'dashboard';
 let deferredPrompt = null;
+
+const flashcardUI = {
+  flashcardLayout: 'deck',
+  activeCardIndex: 0,
+  flippedCards: {}
+};
 
 const filters = {
   taskQuery: '',
   taskStatus: 'SEMUA',
   taskPriority: 'SEMUA',
+  taskSort: 'default',
   shopQuery: '',
   shopCategory: 'SEMUA',
+  shopHideBought: false,
+  shopSort: 'default',
   travelTab: 'itinerary'
 };
 
 const VIEW_TITLES = {
-  dashboard: 'Papan Pemuka',
+  dashboard: 'Kad Aktif',
   tasks: 'Tugasan',
   shopping: 'Beli-Belah',
   travel: 'Melancong & Pek',
-  presets: 'Preset & Templat',
+  presets: 'Templat & Preset',
   settings: 'Tetapan & Data'
 };
 
@@ -51,12 +64,35 @@ const modalOverlayEl = document.getElementById('modal-overlay');
 const modalTitleEl = document.getElementById('modal-title');
 const modalBodyEl = document.getElementById('modal-body');
 
+function syncThemeUI() {
+  const resolved = resolveTheme(theme);
+  document.documentElement.setAttribute('data-theme', resolved);
+  document.documentElement.setAttribute('data-theme-pref', theme);
+
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0f172a' : '#0f766e');
+
+  const iconEl = document.getElementById('theme-icon');
+  const labelEl = document.getElementById('theme-label');
+  if (iconEl && labelEl) {
+    if (resolved === 'dark') {
+      iconEl.textContent = '☀️';
+      labelEl.textContent = 'Mod Cerah';
+    } else {
+      iconEl.textContent = '🌙';
+      labelEl.textContent = 'Mod Gelap';
+    }
+  }
+
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.setTheme === theme);
+  });
+}
+
 function applyTheme(nextTheme) {
   theme = nextTheme;
-  document.documentElement.setAttribute('data-theme', theme);
-  const iconEl = document.getElementById('theme-icon');
-  if (iconEl) iconEl.textContent = theme === 'dark' ? '☀️' : '🌙';
   saveTheme(theme);
+  syncThemeUI();
 }
 
 function toast(msg) {
@@ -105,7 +141,7 @@ function navigate(view) {
   if (!VIEW_TITLES[view]) return;
   currentView = view;
   pageTitleEl.textContent = VIEW_TITLES[view];
-  document.querySelectorAll('.nav-item').forEach((btn) => {
+  document.querySelectorAll('.nav-item, .bottom-nav-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
   closeDrawer();
@@ -139,8 +175,8 @@ function render() {
   const activeId = document.activeElement?.id;
   const selStart = document.activeElement?.selectionStart;
 
-  if (currentView === 'dashboard') mainEl.innerHTML = renderDashboard(state);
-  else if (currentView === 'tasks') mainEl.innerHTML = renderTasks(state, filters);
+  if (currentView === 'dashboard') mainEl.innerHTML = renderDashboard(state, flashcardUI);
+  else if (currentView === 'tasks') mainEl.innerHTML = renderTasks(state, filters, viewMode);
   else if (currentView === 'shopping') mainEl.innerHTML = renderShopping(state, filters);
   else if (currentView === 'travel') mainEl.innerHTML = renderTravel(state, filters);
   else if (currentView === 'presets') mainEl.innerHTML = renderPresets(state);
@@ -356,6 +392,94 @@ function showSavePresetModal(type, defaultTitle, items) {
   modalBodyEl.dataset.pendingItems = JSON.stringify(items);
 }
 
+function showQuickCardModal() {
+  openModal('Cipta Kad Aktif Baru', `
+    <form id="form-quick-card" class="form-grid">
+      <div class="form-field">
+        <label class="form-label">Tajuk Kad *</label>
+        <input class="input" name="title" required placeholder="Contoh: Senarai Pagi Ini" />
+      </div>
+      <div class="form-field">
+        <label class="form-label">Ikon Comel</label>
+        <select class="select" name="emoji">
+          <option value="✨">✨ Bintang</option>
+          <option value="✅">✅ Tugasan</option>
+          <option value="🛒">🛒 Beli-Belah</option>
+          <option value="🎒">🎒 Travel</option>
+          <option value="🌸">🌸 Santai</option>
+          <option value="🔥">🔥 Penting</option>
+        </select>
+      </div>
+      <div class="form-field full">
+        <label class="form-label">Senarai Item (satu per baris)</label>
+        <textarea class="textarea" name="items" rows="4" placeholder="Contoh:&#10;Minum air&#10;Semak emel&#10;Beli roti"></textarea>
+      </div>
+      <div class="form-field full form-actions">
+        <button type="button" class="btn" data-action="close-modal">Batal</button>
+        <button type="submit" class="btn btn-primary">✨ Cipta Kad</button>
+      </div>
+    </form>
+  `);
+}
+
+function activatePreset(presetId) {
+  const pre = state.presets.find((p) => p.id === presetId);
+  if (!pre) return;
+
+  if (!Array.isArray(state.activeInstances)) state.activeInstances = [];
+  const existingRuns = state.activeInstances.filter((x) => x.templateId === pre.id);
+  const maxRun = existingRuns.reduce((m, x) => Math.max(m, x.runNumber || 1), 0);
+  const runNumber = maxRun + 1;
+
+  const items = pre.items.map((it) => {
+    if (pre.type === 'tasks') {
+      return { id: uid('itm'), text: it.title, meta: [it.category, it.priority].filter(Boolean).join(' • '), done: false };
+    }
+    if (pre.type === 'shopping') {
+      return {
+        id: uid('itm'),
+        text: it.name,
+        meta: [it.qty, it.price ? `RM ${Number(it.price).toFixed(2)}` : '', it.store].filter(Boolean).join(' • '),
+        done: false
+      };
+    }
+    if (pre.type === 'packing') {
+      return {
+        id: uid('itm'),
+        text: it.name,
+        meta: [it.category, it.qty ? `Kuantiti: ${it.qty}` : ''].filter(Boolean).join(' • '),
+        done: false
+      };
+    }
+    return {
+      id: uid('itm'),
+      text: it.activity || it.title || it.name || 'Item',
+      meta: [it.day ? `Hari ${it.day}` : '', it.time, it.location].filter(Boolean).join(' • '),
+      done: false
+    };
+  });
+
+  const emojiMap = { tasks: '✅', shopping: '🛒', packing: '🎒', itinerary: '🗓️' };
+  const instance = {
+    id: uid('act'),
+    templateId: pre.id,
+    title: pre.title,
+    runNumber,
+    type: pre.type,
+    emoji: emojiMap[pre.type] || '✨',
+    createdAt: new Date().toISOString(),
+    items
+  };
+
+  state.activeInstances.unshift(instance);
+  flashcardUI.activeCardIndex = 0;
+  flashcardUI.flippedCards[instance.id] = false;
+  saveState(state);
+  updateBadges();
+  toast(`"${pre.title}"${runNumber > 1 ? ` (#${runNumber})` : ''} diaktifkan!`);
+  navigate('dashboard');
+}
+
 function getActiveTrip() {
   return state.trips.find((t) => t.id === state.activeTripId) || state.trips[0];
 }
@@ -464,8 +588,16 @@ document.getElementById('nav-list').addEventListener('click', (e) => {
   if (btn?.dataset.view) navigate(btn.dataset.view);
 });
 
+document.getElementById('bottom-nav')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.bottom-nav-item');
+  if (btn?.dataset.view) navigate(btn.dataset.view);
+});
+
 document.getElementById('btn-theme-toggle').addEventListener('click', () => {
-  applyTheme(theme === 'dark' ? 'light' : 'dark');
+  const next = resolveTheme(theme) === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  if (currentView === 'settings') render();
+  toast(next === 'dark' ? 'Mod Gelap diaktifkan' : 'Mod Cerah diaktifkan');
 });
 
 document.getElementById('btn-install-app').addEventListener('click', triggerInstall);
@@ -475,6 +607,13 @@ modalOverlayEl.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
+  const themeBtn = e.target.closest('[data-set-theme]');
+  if (themeBtn) {
+    applyTheme(themeBtn.dataset.setTheme);
+    if (currentView === 'settings') render();
+    return;
+  }
+
   const navBtn = e.target.closest('[data-nav]');
   if (navBtn) {
     navigate(navBtn.dataset.nav);
@@ -490,6 +629,63 @@ document.addEventListener('click', (e) => {
   else if (action === 'toggle-theme') {
     applyTheme(theme === 'dark' ? 'light' : 'dark');
     render();
+  }
+  else if (action === 'set-view-mode') {
+    viewMode = actEl.dataset.mode;
+    saveViewMode(viewMode);
+    render();
+  }
+  else if (action === 'quick-task-filter') {
+    filters.taskStatus = actEl.dataset.status || 'SEMUA';
+    filters.taskPriority = actEl.dataset.prio || 'SEMUA';
+    render();
+  }
+  else if (action === 'toggle-hide-bought') {
+    filters.shopHideBought = actEl.dataset.hide === '1';
+    render();
+  }
+  else if (action === 'activate-preset') activatePreset(id);
+  else if (action === 'open-quick-card-modal') showQuickCardModal();
+  else if (action === 'flip-card') {
+    flashcardUI.flippedCards[id] = !flashcardUI.flippedCards[id];
+    render();
+  }
+  else if (action === 'set-flashcard-layout') {
+    flashcardUI.flashcardLayout = actEl.dataset.mode || 'deck';
+    render();
+  }
+  else if (action === 'prev-flashcard') {
+    const len = state.activeInstances.length;
+    if (len > 1) {
+      flashcardUI.activeCardIndex = (flashcardUI.activeCardIndex - 1 + len) % len;
+      render();
+    }
+  }
+  else if (action === 'next-flashcard') {
+    const len = state.activeInstances.length;
+    if (len > 1) {
+      flashcardUI.activeCardIndex = (flashcardUI.activeCardIndex + 1) % len;
+      render();
+    }
+  }
+  else if (action === 'goto-flashcard') {
+    flashcardUI.activeCardIndex = Number(actEl.dataset.index) || 0;
+    render();
+  }
+  else if (action === 'remove-active-instance') {
+    state.activeInstances = state.activeInstances.filter((x) => x.id !== id);
+    delete flashcardUI.flippedCards[id];
+    if (flashcardUI.activeCardIndex >= state.activeInstances.length) {
+      flashcardUI.activeCardIndex = Math.max(0, state.activeInstances.length - 1);
+    }
+    commit('Kad aktif ditutup.');
+  }
+  else if (action === 'complete-all-instance') {
+    const inst = state.activeInstances.find((x) => x.id === id);
+    if (inst) {
+      inst.items.forEach((it) => { it.done = true; });
+      commit('Semua item ditanda selesai! 🎉');
+    }
   }
   else if (action === 'install-app') triggerInstall();
   else if (action === 'print-page') window.print();
@@ -619,11 +815,24 @@ document.addEventListener('change', (e) => {
       p.packed = el.checked;
       commit();
     }
+  } else if (action === 'toggle-instance-item') {
+    const inst = state.activeInstances.find((x) => x.id === el.dataset.instanceId);
+    const itm = inst?.items.find((x) => x.id === el.dataset.itemId);
+    if (itm) {
+      itm.done = el.checked;
+      commit();
+    }
   } else if (el.id === 'task-status-filter') {
     filters.taskStatus = el.value;
     render();
   } else if (el.id === 'task-prio-filter') {
     filters.taskPriority = el.value;
+    render();
+  } else if (el.id === 'task-sort') {
+    filters.taskSort = el.value;
+    render();
+  } else if (el.id === 'shop-sort') {
+    filters.shopSort = el.value;
     render();
   } else if (el.id === 'shop-cat-filter') {
     filters.shopCategory = el.value;
@@ -737,6 +946,33 @@ document.addEventListener('submit', (e) => {
     delete modalBodyEl.dataset.pendingItems;
     closeModal();
     commit('Preset baru disimpan untuk guna semula!');
+  } else if (form.id === 'form-quick-card') {
+    const lines = String(data.items || '')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const instance = {
+      id: uid('act'),
+      templateId: null,
+      title: data.title.trim(),
+      runNumber: 1,
+      type: 'custom',
+      emoji: data.emoji || '✨',
+      createdAt: new Date().toISOString(),
+      items: lines.map((text) => ({ id: uid('itm'), text, meta: '', done: false }))
+    };
+    state.activeInstances.unshift(instance);
+    flashcardUI.activeCardIndex = 0;
+    flashcardUI.flippedCards[instance.id] = false;
+    closeModal();
+    commit('Kad aktif baru dicipta! ✨');
+  } else if (form.dataset.action === 'add-instance-item-form') {
+    const inst = state.activeInstances.find((x) => x.id === form.dataset.id);
+    const text = String(data.text || '').trim();
+    if (inst && text) {
+      inst.items.push({ id: uid('itm'), text, meta: '', done: false });
+      commit('Item ditambah ke kad.');
+    }
   }
 });
 
@@ -750,6 +986,19 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
+
+window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (theme === 'system') syncThemeUI();
+});
+
+let lastMobile = window.innerWidth <= 768;
+window.addEventListener('resize', () => {
+  const nowMobile = window.innerWidth <= 768;
+  if (nowMobile !== lastMobile) {
+    lastMobile = nowMobile;
+    if (currentView === 'tasks' && viewMode === 'auto') render();
+  }
+});
 
 applyTheme(theme);
 updateBadges();
