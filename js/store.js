@@ -109,6 +109,7 @@ export function createDemoState() {
       }
     ],
     activeTripId: 'trip_langkawi',
+    activeInstances: [],
     presets: [
       {
         id: 'pre_beach',
@@ -164,6 +165,7 @@ export function loadState() {
       shopping: Array.isArray(parsed.shopping) ? parsed.shopping : [],
       trips: Array.isArray(parsed.trips) ? parsed.trips : [],
       activeTripId: parsed.activeTripId || (parsed.trips?.[0]?.id ?? null),
+      activeInstances: Array.isArray(parsed.activeInstances) ? parsed.activeInstances : [],
       presets: Array.isArray(parsed.presets) ? parsed.presets : []
     };
   } catch {

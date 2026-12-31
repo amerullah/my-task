@@ -70,115 +70,155 @@ function sortTasks(tasks, sortBy = 'default') {
   });
 }
 
-export function renderDashboard(state) {
-  const activeTasks = sortTasks(state.tasks.filter((t) => t.status !== 'Selesai'), 'default');
-  const doneTasks = state.tasks.filter((t) => t.status === 'Selesai');
-  const taskPct = state.tasks.length ? Math.round((doneTasks.length / state.tasks.length) * 100) : 0;
+const TYPE_META = {
+  tasks: { emoji: '✅', label: 'Tugasan', cls: 'flashcard--tasks' },
+  shopping: { emoji: '🛒', label: 'Beli-Belah', cls: 'flashcard--shopping' },
+  packing: { emoji: '🎒', label: 'Pek Melancong', cls: 'flashcard--packing' },
+  itinerary: { emoji: '🗓️', label: 'Itinerari', cls: 'flashcard--itinerary' },
+  custom: { emoji: '✨', label: 'Kad Tugasan', cls: 'flashcard--custom' }
+};
 
-  const pendingShop = [...state.shopping]
-    .filter((s) => !s.bought)
-    .sort((a, b) => a.name.localeCompare(b.name, 'ms'));
-  const estTotal = pendingShop.reduce((sum, s) => sum + (Number(s.price) || 0), 0);
+function renderFlashcard(inst, isFlipped) {
+  const meta = TYPE_META[inst.type] || TYPE_META.custom;
+  const total = inst.items.length;
+  const doneCount = inst.items.filter((it) => it.done).length;
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
+  const runLabel = inst.runNumber > 1 ? ` • #${inst.runNumber}` : '';
 
-  const activeTrip = state.trips.find((t) => t.id === state.activeTripId) || state.trips[0];
-  const packedCount = activeTrip ? activeTrip.packing.filter((p) => p.packed).length : 0;
-  const totalPack = activeTrip ? activeTrip.packing.length : 0;
-  const packPct = totalPack ? Math.round((packedCount / totalPack) * 100) : 0;
+  if (!isFlipped) {
+    return `
+      <article class="flashcard ${meta.cls}">
+        <div class="flashcard-front">
+          <div class="flashcard-sticker">${escapeHtml(inst.emoji || meta.emoji)}</div>
+          <span class="badge badge-info">${meta.emoji} ${meta.label}${runLabel}</span>
+          <h3 class="flashcard-title">${escapeHtml(inst.title)}</h3>
+          <div class="flashcard-sub">
+            ${total === 0 ? 'Tiada item lagi' : `${doneCount} daripada ${total} selesai`}
+          </div>
+          <div class="flashcard-progress-wrap">
+            <div class="flashcard-progress-label">
+              <span>Kemajuan</span>
+              <span>${pct}%</span>
+            </div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+          </div>
+          <div class="flashcard-actions">
+            <button type="button" class="btn btn-primary btn-cute" data-action="flip-card" data-id="${inst.id}">
+              ✨ Buka Senarai (${total})
+            </button>
+            ${inst.templateId ? `<button type="button" class="btn btn-cute" data-action="activate-preset" data-id="${inst.templateId}" title="Aktifkan templat ini sekali lagi">🔁 Ulang</button>` : ''}
+            <button type="button" class="btn btn-danger btn-cute" data-action="remove-active-instance" data-id="${inst.id}" title="Tutup kad aktif">🗑️</button>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
+  const sortedItems = [...inst.items].sort((a, b) => Number(a.done) - Number(b.done));
+  return `
+    <article class="flashcard ${meta.cls}">
+      <div class="flashcard-back-head">
+        <div style="min-width:0;">
+          <span class="badge badge-info" style="margin-bottom:0.25rem;">${meta.emoji} ${meta.label}${runLabel}</span>
+          <h3 class="card-title" style="word-break:break-word;">${escapeHtml(inst.title)}</h3>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="flip-card" data-id="${inst.id}">🔄 Depan</button>
+      </div>
+
+      <div class="flashcard-progress-label">
+        <span>${doneCount}/${total} selesai</span>
+        <span>${pct}%</span>
+      </div>
+      <div class="progress-bar" style="margin-top:-0.5rem;"><div class="progress-fill" style="width:${pct}%"></div></div>
+
+      ${sortedItems.length === 0
+        ? '<div class="empty-state" style="padding:1rem;">Tiada item dalam kad ini.</div>'
+        : `<div class="flashcard-checklist">
+            ${sortedItems.map((it) => `
+              <label class="flashcard-item ${it.done ? 'is-done' : ''}" style="cursor:pointer;">
+                <input type="checkbox" class="item-check" data-action="toggle-instance-item" data-instance-id="${inst.id}" data-item-id="${it.id}" ${it.done ? 'checked' : ''} />
+                <div style="min-width:0;flex:1;">
+                  <div class="flashcard-item-text">${escapeHtml(it.text)}</div>
+                  ${it.meta ? `<div class="flashcard-item-meta">${escapeHtml(it.meta)}</div>` : ''}
+                </div>
+              </label>
+            `).join('')}
+          </div>`
+      }
+
+      <form class="toolbar" data-action="add-instance-item-form" data-id="${inst.id}" style="gap:0.4rem;">
+        <input type="text" class="input toolbar-grow" name="text" placeholder="+ Tambah item cepat..." required style="padding:0.42rem 0.65rem;font-size:0.84rem;" />
+        <button type="submit" class="btn btn-primary btn-sm">Tambah</button>
+      </form>
+
+      <div class="task-card-footer">
+        <button type="button" class="btn btn-sm" data-action="complete-all-instance" data-id="${inst.id}">✅ Selesai Semua</button>
+        <button type="button" class="btn btn-sm btn-danger" data-action="remove-active-instance" data-id="${inst.id}">📦 Tutup Kad</button>
+      </div>
+    </article>
+  `;
+}
+
+export function renderDashboard(state, ui = {}) {
+  const instances = state.activeInstances || [];
+  const deckMode = ui.flashcardLayout || 'deck';
+  const flipped = ui.flippedCards || {};
+  const safeIndex = instances.length ? Math.min(Math.max(ui.activeCardIndex || 0, 0), instances.length - 1) : 0;
 
   return `
-    <section class="kpi-grid">
-      <button type="button" class="kpi-card is-clickable" data-nav="tasks">
-        <span class="kpi-label">Tugasan Aktif</span>
-        <span class="kpi-value">${activeTasks.length}</span>
-        <span class="kpi-sub">${doneTasks.length}/${state.tasks.length} selesai (${taskPct}%)</span>
-        <div class="progress-bar"><div class="progress-fill" style="width:${taskPct}%"></div></div>
-      </button>
-      <button type="button" class="kpi-card is-clickable" data-nav="shopping">
-        <span class="kpi-label">Perlu Dibeli</span>
-        <span class="kpi-value">${pendingShop.length}</span>
-        <span class="kpi-sub">Anggaran RM ${estTotal.toFixed(2)}</span>
-      </button>
-      <button type="button" class="kpi-card is-clickable" data-nav="travel">
-        <span class="kpi-label">Pek Melancong</span>
-        <span class="kpi-value">${packedCount}/${totalPack}</span>
-        <span class="kpi-sub">${activeTrip ? escapeHtml(activeTrip.name) : 'Tiada trip aktif'}</span>
-        <div class="progress-bar"><div class="progress-fill" style="width:${packPct}%"></div></div>
-      </button>
-      <button type="button" class="kpi-card is-clickable" data-nav="presets">
-        <span class="kpi-label">Preset Tersimpan</span>
-        <span class="kpi-value">${state.presets.length}</span>
-        <span class="kpi-sub">Sedia untuk diguna semula</span>
-      </button>
-    </section>
-
     <section class="card">
-      <div class="card-header">
-        <h2 class="card-title">Tindakan Pantas</h2>
-      </div>
-      <div class="toolbar">
-        <button class="btn btn-primary" data-action="open-task-modal">+ Tambah Tugasan</button>
-        <button class="btn" data-action="open-shopping-modal">+ Tambah Barang Beli</button>
-        <button class="btn" data-action="open-trip-modal">+ Rancang Percutian</button>
-        <button class="btn" data-nav="presets">♻️ Guna Preset</button>
+      <div class="card-header" style="margin-bottom:0;">
+        <div>
+          <h2 class="card-title">Kad Aktif Semasa (${instances.length})</h2>
+          <p style="margin:0.15rem 0 0;font-size:0.8rem;color:var(--text-muted);">Hanya templat yang diaktifkan dipaparkan di sini.</p>
+        </div>
+        <div class="toolbar">
+          ${instances.length > 1 ? `
+            <div class="view-toggle" role="group" aria-label="Susunan Kad">
+              <button type="button" class="view-toggle-btn ${deckMode === 'deck' ? 'active' : ''}" data-action="set-flashcard-layout" data-mode="deck">🃏 Dek</button>
+              <button type="button" class="view-toggle-btn ${deckMode === 'grid' ? 'active' : ''}" data-action="set-flashcard-layout" data-mode="grid">🗂️ Semua</button>
+            </div>
+          ` : ''}
+          <button type="button" class="btn btn-sm" data-nav="presets">♻️ Pilih Templat</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="open-quick-card-modal">+ Kad Baru</button>
+        </div>
       </div>
     </section>
 
-    <div class="grid-2">
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">Tugasan Terkini</h2>
-          <button class="btn btn-sm" data-nav="tasks">Lihat Semua</button>
-        </div>
-        ${activeTasks.length === 0
-          ? '<div class="empty-state">Semua tugasan sudah selesai! 🎉</div>'
-          : `<div class="item-list">
-              ${activeTasks.slice(0, 4).map((t) => `
-                <div class="list-row">
-                  <div class="item-main">
-                    <input type="checkbox" class="item-check" data-action="toggle-task" data-id="${t.id}" ${t.status === 'Selesai' ? 'checked' : ''} aria-label="Tandakan selesai" />
-                    <div>
-                      <div class="item-title">${escapeHtml(t.title)}</div>
-                      <div class="item-meta">
-                        <span class="badge ${statusBadge(t.status)}">${escapeHtml(t.status)}</span>
-                        <span class="badge ${priorityBadge(t.priority)}">${escapeHtml(t.priority)}</span>
-                        ${dueBadge(t.dueDate, t.status)}
-                        ${t.dueDate ? `<span>📅 ${escapeHtml(t.dueDate)}</span>` : ''}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+    ${instances.length === 0
+      ? `<section class="card" style="text-align:center;padding:2rem 1.25rem;">
+          <div style="font-size:2.6rem;margin-bottom:0.5rem;">🌸</div>
+          <h3 style="margin:0 0 0.35rem;font-size:1.08rem;">Tiada Tugasan Aktif Sekarang</h3>
+          <p style="margin:0 auto 1.1rem;max-width:420px;font-size:0.86rem;color:var(--text-muted);">
+            Semua templat kekal tidak aktif sehingga anda mengaktifkannya. Anda boleh mengaktifkan templat yang sama berkali-kali!
+          </p>
+          ${state.presets.length > 0 ? `
+            <div class="toolbar" style="justify-content:center;">
+              ${state.presets.slice(0, 3).map((pre) => `
+                <button type="button" class="btn btn-cute" data-action="activate-preset" data-id="${pre.id}">
+                  🚀 ${escapeHtml(pre.title)}
+                </button>
               `).join('')}
-            </div>`
-        }
-      </section>
-
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">Senarai Perlu Dibeli</h2>
-          <button class="btn btn-sm" data-nav="shopping">Lihat Semua</button>
-        </div>
-        ${pendingShop.length === 0
-          ? '<div class="empty-state">Tiada barang tertangguh untuk dibeli.</div>'
-          : `<div class="item-list">
-              ${pendingShop.slice(0, 4).map((s) => `
-                <div class="list-row">
-                  <div class="item-main">
-                    <input type="checkbox" class="item-check" data-action="toggle-shop" data-id="${s.id}" ${s.bought ? 'checked' : ''} aria-label="Tandakan sudah beli" />
-                    <div>
-                      <div class="item-title">${escapeHtml(s.name)}</div>
-                      <div class="item-meta">
-                        <span>${escapeHtml(s.qty)}</span>
-                        <span>• RM ${(Number(s.price) || 0).toFixed(2)}</span>
-                        ${s.store ? `<span>• ${escapeHtml(s.store)}</span>` : ''}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              `).join('')}
-            </div>`
-        }
-      </section>
-    </div>
+            </div>
+          ` : `<button type="button" class="btn btn-primary btn-cute" data-action="open-quick-card-modal">+ Cipta Kad Pertama</button>`}
+        </section>`
+      : deckMode === 'deck'
+        ? `<div class="flashcard-stage">
+            <div class="flashcard-nav-bar">
+              <button type="button" class="btn btn-sm" data-action="prev-flashcard" ${instances.length <= 1 ? 'disabled' : ''}>← Sebelum</button>
+              <div class="flashcard-dots">
+                ${instances.map((inst, idx) => `
+                  <button type="button" class="flashcard-dot ${idx === safeIndex ? 'active' : ''}" data-action="goto-flashcard" data-index="${idx}" aria-label="Kad ${idx + 1}"></button>
+                `).join('')}
+              </div>
+              <button type="button" class="btn btn-sm" data-action="next-flashcard" ${instances.length <= 1 ? 'disabled' : ''}>Seterus →</button>
+            </div>
+            ${renderFlashcard(instances[safeIndex], Boolean(flipped[instances[safeIndex].id]))}
+          </div>`
+        : `<div class="flashcard-grid">
+            ${instances.map((inst) => renderFlashcard(inst, Boolean(flipped[inst.id]))).join('')}
+          </div>`
+    }
   `;
 }
 
@@ -560,35 +600,45 @@ export function renderPresets(state) {
     tasks: '✅ Tugasan',
     itinerary: '🗓️ Itinerari'
   };
+  const instances = state.activeInstances || [];
 
   return `
     <section class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Preset &amp; Templat Guna Semula</h2>
-          <p style="margin:0.2rem 0 0;font-size:0.84rem;color:var(--text-muted);">Simpan senarai yang kerap digunakan dan masukkan semula dengan satu klik.</p>
+          <h2 class="card-title">Templat &amp; Preset (${state.presets.length})</h2>
+          <p style="margin:0.2rem 0 0;font-size:0.84rem;color:var(--text-muted);">Templat tidak aktif sehingga anda mengaktifkannya. Boleh diaktifkan berulang kali.</p>
         </div>
       </div>
 
       ${state.presets.length === 0
-        ? '<div class="empty-state">Tiada preset tersimpan. Simpan preset dari tab Tugasan, Beli-Belah, atau Melancong.</div>'
+        ? '<div class="empty-state">Tiada templat tersimpan. Simpan templat dari tab Tugasan, Beli-Belah, atau Melancong.</div>'
         : `<div class="grid-3">
-            ${state.presets.map((pre) => `
-              <div class="card" style="background:var(--bg-subtle);display:flex;flex-direction:column;gap:0.65rem;">
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;">
-                  <span class="badge badge-info">${typeLabel[pre.type] || escapeHtml(pre.type)}</span>
-                  <button class="btn btn-sm btn-danger" data-action="delete-preset" data-id="${pre.id}" title="Padam preset">🗑️</button>
+            ${state.presets.map((pre) => {
+              const activeCount = instances.filter((x) => x.templateId === pre.id).length;
+              return `
+                <div class="card" style="background:var(--bg-subtle);display:flex;flex-direction:column;gap:0.65rem;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;">
+                    <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">
+                      <span class="badge badge-info">${typeLabel[pre.type] || escapeHtml(pre.type)}</span>
+                      ${activeCount > 0 ? `<span class="badge badge-success">${activeCount} aktif</span>` : '<span class="badge badge-neutral">Tidak aktif</span>'}
+                    </div>
+                    <button class="btn btn-sm btn-danger" data-action="delete-preset" data-id="${pre.id}" title="Padam templat">🗑️</button>
+                  </div>
+                  <div>
+                    <div style="font-weight:700;font-size:0.96rem;">${escapeHtml(pre.title)}</div>
+                    <div style="font-size:0.8rem;color:var(--text-muted);margin-top:0.2rem;">${escapeHtml(pre.description || '')}</div>
+                  </div>
+                  <div style="font-size:0.78rem;color:var(--text-muted);margin-top:auto;">
+                    📦 ${pre.items.length} item dalam templat
+                  </div>
+                  <div class="toolbar" style="gap:0.4rem;">
+                    <button class="btn btn-primary btn-sm" style="flex:1;" data-action="activate-preset" data-id="${pre.id}">🚀 Aktifkan Kad</button>
+                    <button class="btn btn-sm" data-action="apply-preset" data-id="${pre.id}" title="Masukkan ke senarai tab">📋</button>
+                  </div>
                 </div>
-                <div>
-                  <div style="font-weight:700;font-size:0.96rem;">${escapeHtml(pre.title)}</div>
-                  <div style="font-size:0.8rem;color:var(--text-muted);margin-top:0.2rem;">${escapeHtml(pre.description || '')}</div>
-                </div>
-                <div style="font-size:0.78rem;color:var(--text-muted);margin-top:auto;">
-                  📦 ${pre.items.length} item tersimpan
-                </div>
-                <button class="btn btn-primary btn-sm" data-action="apply-preset" data-id="${pre.id}">♻️ Guna Semula Sekarang</button>
-              </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>`
       }
     </section>
