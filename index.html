@@ -79,9 +79,15 @@
         <div class="active-budget-bar">
           <div class="active-budget-info">
             <span class="badge badge-safe">● Aktif</span>
-            <h2 id="active-budget-name" class="active-budget-name">Bajet</h2>
+            <div class="active-budget-titles">
+              <h2 id="active-budget-name" class="active-budget-name">Bajet</h2>
+              <div id="active-budget-date" class="active-budget-date"></div>
+            </div>
           </div>
-          <button type="button" id="btn-deactivate-budget" class="btn btn-sm btn-secondary">Tutup Bajet</button>
+          <div class="active-budget-btns">
+            <button type="button" id="btn-edit-active-budget" class="btn btn-sm btn-secondary">✏️ Sunting</button>
+            <button type="button" id="btn-deactivate-budget" class="btn btn-sm btn-secondary">Tutup</button>
+          </div>
         </div>
 
         <!-- Sticky Budget Summary Card -->
@@ -103,24 +109,35 @@
               </div>
             </div>
             <div class="spent-wrap">
-              <span class="summary-label">Dibelanjakan</span>
+              <span class="summary-label">Belanja Sah (Troli)</span>
               <strong id="display-spent" class="spent-value">RM 0.00</strong>
             </div>
           </div>
 
           <div class="remaining-wrap">
             <div class="remaining-head">
-              <span class="summary-label">Baki Tinggal</span>
+              <span class="summary-label">Baki Sah (Confirm)</span>
               <span id="budget-warning-badge" class="warning-badge" hidden>⚠️ Melebihi Bajet!</span>
             </div>
             <div id="display-remaining" class="remaining-value">RM 0.00</div>
+          </div>
+
+          <div class="estimate-strip" aria-label="Anggaran Termasuk Barang Belum Diambil">
+            <div class="estimate-col">
+              <span class="estimate-label">Anggaran Belanja</span>
+              <strong id="display-est-spent" class="estimate-val">RM 0.00</strong>
+            </div>
+            <div class="estimate-col estimate-col-right">
+              <span class="estimate-label">Anggaran Baki</span>
+              <strong id="display-est-remaining" class="estimate-val">RM 0.00</strong>
+            </div>
           </div>
 
           <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="budget-progressbar">
             <div id="budget-progress-fill" class="progress-fill" style="width: 0%"></div>
           </div>
           <div class="progress-meta">
-            <span id="progress-pct-text">0% digunakan</span>
+            <span id="progress-pct-text">0% sah digunakan</span>
             <span id="item-count-text">0 barang</span>
           </div>
         </section>

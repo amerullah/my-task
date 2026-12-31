@@ -73,6 +73,31 @@
     });
   }
 
+  function todayISO() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function formatBudgetDate(dateStr) {
+    if (!dateStr) return '';
+    try {
+      const [y, m, d] = String(dateStr).split('-').map(Number);
+      if (y && m && d) {
+        return new Date(y, m - 1, d).toLocaleDateString('ms-MY', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric'
+        });
+      }
+      return dateStr;
+    } catch {
+      return dateStr;
+    }
+  }
+
   function formatDateDisplay(iso) {
     try {
       return new Date(iso).toLocaleString('ms-MY', {
@@ -129,12 +154,14 @@
   }
 
   function normalizeBudget(b) {
+    const created = b.createdAt || b.savedAt || new Date().toISOString();
     return {
       id: b.id || uid('bgt'),
       title: String(b.title || 'Bajet'),
+      budgetDate: b.budgetDate || String(created).slice(0, 10) || todayISO(),
       budgetCents: Math.max(0, Number(b.budgetCents) || 0),
-      createdAt: b.createdAt || b.savedAt || new Date().toISOString(),
-      updatedAt: b.updatedAt || b.savedAt || new Date().toISOString(),
+      createdAt: created,
+      updatedAt: b.updatedAt || b.savedAt || created,
       items: Array.isArray(b.items)
         ? b.items.map((it) => ({
             id: it.id || uid('itm'),
@@ -227,17 +254,24 @@
   }
 
   function computeTotals(budgetCents, items) {
-    const totalSpentCents = (items || []).reduce(
-      (sum, it) => sum + (it.hasPrice ? (Number(it.unitPriceCents) || 0) : 0) * (Number(it.qty) || 1),
-      0
-    );
-    const remainingCents = budgetCents - totalSpentCents;
+    let confirmedSpentCents = 0;
+    let estimatedSpentCents = 0;
+
+    (items || []).forEach((it) => {
+      if (!it.hasPrice) return;
+      const line = (Number(it.unitPriceCents) || 0) * (Number(it.qty) || 1);
+      estimatedSpentCents += line;
+      if (it.checked) confirmedSpentCents += line;
+    });
+
+    const remainingCents = budgetCents - confirmedSpentCents;
+    const estRemainingCents = budgetCents - estimatedSpentCents;
 
     let status = 'safe';
     let pctUsed = 0;
 
     if (budgetCents <= 0) {
-      if (totalSpentCents > 0) {
+      if (confirmedSpentCents > 0) {
         status = 'over';
         pctUsed = 100;
       } else {
@@ -245,14 +279,21 @@
         pctUsed = 0;
       }
     } else {
-      pctUsed = Math.min(100, Math.max(0, Math.round((totalSpentCents / budgetCents) * 100)));
+      pctUsed = Math.min(100, Math.max(0, Math.round((confirmedSpentCents / budgetCents) * 100)));
       const remainingRatio = remainingCents / budgetCents;
       if (remainingCents < 0) status = 'over';
       else if (remainingRatio <= 0.25) status = 'warn';
       else status = 'safe';
     }
 
-    return { totalSpentCents, remainingCents, status, pctUsed };
+    return {
+      confirmedSpentCents,
+      remainingCents,
+      estimatedSpentCents,
+      estRemainingCents,
+      status,
+      pctUsed
+    };
   }
 
   /* ===== DOM Refs ===== */
@@ -261,10 +302,13 @@
   const inactiveQuickWrap = document.getElementById('inactive-budgets-quick');
   const inactiveQuickList = document.getElementById('inactive-budgets-list');
   const activeBudgetNameEl = document.getElementById('active-budget-name');
+  const activeBudgetDateEl = document.getElementById('active-budget-date');
 
   const inputBudget = document.getElementById('input-budget');
   const displaySpent = document.getElementById('display-spent');
   const displayRemaining = document.getElementById('display-remaining');
+  const displayEstSpent = document.getElementById('display-est-spent');
+  const displayEstRemaining = document.getElementById('display-est-remaining');
   const summaryCard = document.getElementById('summary-card');
   const warningBadge = document.getElementById('budget-warning-badge');
   const progressBar = document.getElementById('budget-progressbar');
@@ -377,6 +421,7 @@
     noBudgetStateEl.hidden = true;
     activeDashboardEl.hidden = false;
     activeBudgetNameEl.textContent = active.title;
+    activeBudgetDateEl.textContent = `📅 ${formatBudgetDate(active.budgetDate)}`;
     if (document.activeElement !== inputBudget) {
       inputBudget.value = formatCentsInput(active.budgetCents);
     }
@@ -386,10 +431,20 @@
   }
 
   function renderSummary(active) {
-    const { totalSpentCents, remainingCents, status, pctUsed } = computeTotals(active.budgetCents, active.items);
+    const {
+      confirmedSpentCents,
+      remainingCents,
+      estimatedSpentCents,
+      estRemainingCents,
+      status,
+      pctUsed
+    } = computeTotals(active.budgetCents, active.items);
 
-    displaySpent.textContent = formatRM(totalSpentCents);
+    displaySpent.textContent = formatRM(confirmedSpentCents);
     displayRemaining.textContent = formatRM(remainingCents);
+    displayEstSpent.textContent = formatRM(estimatedSpentCents);
+    displayEstRemaining.textContent = formatRM(estRemainingCents);
+    displayEstRemaining.classList.toggle('is-over', estRemainingCents < 0);
 
     summaryCard.classList.remove('status-safe', 'status-warn', 'status-over');
     summaryCard.classList.add(`status-${status}`);
@@ -399,9 +454,9 @@
     progressBar.setAttribute('aria-valuenow', String(pctUsed));
 
     if (active.budgetCents <= 0) {
-      progressPctText.textContent = totalSpentCents > 0 ? 'Tiada bajet ditetapkan' : 'Tetapkan bajet di atas';
+      progressPctText.textContent = confirmedSpentCents > 0 ? 'Tiada bajet ditetapkan' : 'Tetapkan bajet di atas';
     } else {
-      progressPctText.textContent = `${pctUsed}% digunakan`;
+      progressPctText.textContent = `${pctUsed}% sah digunakan`;
     }
 
     const totalQty = active.items.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
@@ -496,7 +551,13 @@
     budgetsListEl.innerHTML = sorted
       .map((b) => {
         const isCurrent = b.id === activeBudgetId;
-        const { totalSpentCents, remainingCents, status } = computeTotals(b.budgetCents, b.items);
+        const {
+          confirmedSpentCents,
+          remainingCents,
+          estimatedSpentCents,
+          estRemainingCents,
+          status
+        } = computeTotals(b.budgetCents, b.items);
         const badgeClass = status === 'over' ? 'badge-over' : status === 'warn' ? 'badge-warn' : 'badge-safe';
         const badgeText = status === 'over' ? 'Melebihi Bajet' : status === 'warn' ? 'Hampir Had' : 'Dalam Bajet';
 
@@ -508,7 +569,7 @@
                 <span class="badge ${badgeClass}">${badgeText}</span>
               </div>
               <h3 class="saved-title">${escapeHtml(b.title)}</h3>
-              <div class="saved-date">${escapeHtml(formatDateDisplay(b.updatedAt))} • ${b.items.length} barang</div>
+              <div class="saved-date">📅 ${escapeHtml(formatBudgetDate(b.budgetDate))} • ${b.items.length} barang</div>
             </div>
 
             <div class="saved-stats">
@@ -517,12 +578,16 @@
                 <span class="stat-val">${formatRM(b.budgetCents)}</span>
               </div>
               <div class="stat-row">
-                <span class="stat-label">Jumlah Belanja</span>
-                <span class="stat-val">${formatRM(totalSpentCents)}</span>
+                <span class="stat-label">Belanja Sah (Troli)</span>
+                <span class="stat-val">${formatRM(confirmedSpentCents)}</span>
               </div>
               <div class="stat-row">
-                <span class="stat-label">Baki Tinggal</span>
+                <span class="stat-label">Baki Sah</span>
                 <span class="stat-val ${remainingCents < 0 ? 'is-over' : ''}">${formatRM(remainingCents)}</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">Anggaran Belanja / Baki</span>
+                <span class="stat-val ${estRemainingCents < 0 ? 'is-over' : ''}">${formatRM(estimatedSpentCents)} / ${formatRM(estRemainingCents)}</span>
               </div>
             </div>
 
@@ -531,6 +596,7 @@
                 ? `<button type="button" class="btn btn-sm btn-secondary" data-action="deactivate-budget">⏸️ Tutup</button>`
                 : `<button type="button" class="btn btn-sm btn-primary" data-action="activate-budget" data-id="${escapeHtml(b.id)}">🚀 Aktifkan</button>`
               }
+              <button type="button" class="btn btn-sm btn-secondary" data-action="edit-budget" data-id="${escapeHtml(b.id)}">✏️ Sunting</button>
               <button type="button" class="btn btn-sm btn-secondary" data-action="copy-whatsapp" data-id="${escapeHtml(b.id)}">💬 WhatsApp</button>
               <button type="button" class="btn btn-sm btn-secondary" data-action="export-csv" data-id="${escapeHtml(b.id)}">📄 CSV</button>
               <button type="button" class="btn btn-sm btn-danger" data-action="confirm-delete-budget" data-id="${escapeHtml(b.id)}">🗑️ Padam</button>
@@ -554,9 +620,15 @@
           <label class="field-label" for="create-budget-title">Nama Bajet / Kedai *</label>
           <input id="create-budget-title" class="input" name="title" type="text" required value="${escapeHtml(defaultBudgetTitle())}" placeholder="Contoh: Groceries Lotus's" />
         </div>
-        <div class="field">
-          <label class="field-label" for="create-budget-amount">Jumlah Bajet (RM) *</label>
-          <input id="create-budget-amount" class="input" name="amount" type="text" inputmode="decimal" required placeholder="Contoh: 150.00" />
+        <div class="entry-pair">
+          <div class="field field-price">
+            <label class="field-label" for="create-budget-amount">Jumlah Bajet (RM) *</label>
+            <input id="create-budget-amount" class="input" name="amount" type="text" inputmode="decimal" required placeholder="Contoh: 150.00" />
+          </div>
+          <div class="field field-qty">
+            <label class="field-label" for="create-budget-date">Tarikh</label>
+            <input id="create-budget-date" class="input" name="budgetDate" type="date" value="${escapeHtml(todayISO())}" />
+          </div>
         </div>
         <p class="section-sub">Bajet ini akan menjadi bajet aktif tunggal anda. Bajet terdahulu disimpan selamat di tab Bajet.</p>
         <div class="modal-actions">
@@ -567,6 +639,38 @@
     `);
     setTimeout(() => {
       document.getElementById('create-budget-amount')?.focus();
+    }, 30);
+  }
+
+  function openEditBudgetModal(id) {
+    const b = budgets.find((x) => x.id === id);
+    if (!b) return;
+
+    openModal('Sunting Bajet', `
+      <form id="form-edit-budget" class="entry-form">
+        <input type="hidden" name="budgetId" value="${escapeHtml(b.id)}" />
+        <div class="field">
+          <label class="field-label" for="edit-budget-title">Tajuk Bajet / Kedai *</label>
+          <input id="edit-budget-title" class="input" name="title" type="text" required value="${escapeHtml(b.title)}" />
+        </div>
+        <div class="entry-pair">
+          <div class="field field-price">
+            <label class="field-label" for="edit-budget-amount">Jumlah Bajet (RM) *</label>
+            <input id="edit-budget-amount" class="input" name="amount" type="text" inputmode="decimal" required value="${(b.budgetCents / 100).toFixed(2)}" />
+          </div>
+          <div class="field field-qty">
+            <label class="field-label" for="edit-budget-date">Tarikh</label>
+            <input id="edit-budget-date" class="input" name="budgetDate" type="date" value="${escapeHtml(b.budgetDate || todayISO())}" />
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn btn-primary">💾 Simpan Perubahan</button>
+        </div>
+      </form>
+    `);
+    setTimeout(() => {
+      document.getElementById('edit-budget-title')?.focus();
     }, 30);
   }
 
@@ -625,13 +729,15 @@
       const str = String(val ?? '');
       return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
     };
-    const { totalSpentCents, remainingCents } = computeTotals(budget.budgetCents, budget.items);
+    const { confirmedSpentCents, remainingCents, estimatedSpentCents, estRemainingCents } = computeTotals(budget.budgetCents, budget.items);
     const rows = [
       ['Bajet', budget.title],
-      ['Tarikh', formatDateDisplay(budget.updatedAt)],
+      ['Tarikh', formatBudgetDate(budget.budgetDate)],
       ['Bajet Asal (RM)', (budget.budgetCents / 100).toFixed(2)],
-      ['Jumlah Belanja (RM)', (totalSpentCents / 100).toFixed(2)],
-      ['Baki Tinggal (RM)', (remainingCents / 100).toFixed(2)],
+      ['Belanja Sah (RM)', (confirmedSpentCents / 100).toFixed(2)],
+      ['Baki Sah (RM)', (remainingCents / 100).toFixed(2)],
+      ['Anggaran Belanja (RM)', (estimatedSpentCents / 100).toFixed(2)],
+      ['Anggaran Baki (RM)', (estRemainingCents / 100).toFixed(2)],
       [],
       ['Nama Barang', 'Harga Seunit (RM)', 'Kuantiti', 'Jumlah (RM)', 'Status']
     ];
@@ -653,20 +759,22 @@
   }
 
   async function copyWhatsAppSummary(budget) {
-    const { totalSpentCents, remainingCents } = computeTotals(budget.budgetCents, budget.items);
+    const { confirmedSpentCents, remainingCents, estimatedSpentCents, estRemainingCents } = computeTotals(budget.budgetCents, budget.items);
     const lines = [
       `🛒 *${budget.title}*`,
-      `📅 ${formatDateDisplay(budget.updatedAt)}`,
+      `📅 ${formatBudgetDate(budget.budgetDate)}`,
       `━━━━━━━━━━━━━━`,
-      ...budget.items.map((it, idx) =>
-        it.hasPrice
-          ? `${idx + 1}. ${it.name} (${formatRM(it.unitPriceCents)} × ${it.qty}) = *${formatRM(it.unitPriceCents * it.qty)}*`
-          : `${idx + 1}. ${it.name} (× ${it.qty}) — _Belum ada harga_`
-      ),
+      ...budget.items.map((it, idx) => {
+        const tick = it.checked ? '✅' : '⬜';
+        return it.hasPrice
+          ? `${tick} ${idx + 1}. ${it.name} (${formatRM(it.unitPriceCents)} × ${it.qty}) = *${formatRM(it.unitPriceCents * it.qty)}*`
+          : `${tick} ${idx + 1}. ${it.name} (× ${it.qty}) — _Belum ada harga_`;
+      }),
       `━━━━━━━━━━━━━━`,
       `💰 Bajet Asal: ${formatRM(budget.budgetCents)}`,
-      `🧾 Jumlah Belanja: *${formatRM(totalSpentCents)}*`,
-      `💵 Baki Tinggal: *${formatRM(remainingCents)}*`
+      `🧾 Belanja Sah: *${formatRM(confirmedSpentCents)}*`,
+      `💵 Baki Sah: *${formatRM(remainingCents)}*`,
+      `📊 Anggaran Belanja: ${formatRM(estimatedSpentCents)} | Anggaran Baki: ${formatRM(estRemainingCents)}`
     ];
     const text = lines.join('\n');
 
@@ -691,6 +799,10 @@
 
   document.getElementById('btn-create-budget-empty').addEventListener('click', openCreateBudgetModal);
   document.getElementById('btn-create-budget-tab').addEventListener('click', openCreateBudgetModal);
+  document.getElementById('btn-edit-active-budget').addEventListener('click', () => {
+    const active = getActiveBudget();
+    if (active) openEditBudgetModal(active.id);
+  });
 
   document.getElementById('btn-deactivate-budget').addEventListener('click', () => {
     setActiveBudgetId(null);
@@ -849,6 +961,8 @@
       setActiveBudgetId(null);
       renderAll();
       showToast('Bajet ditutup.');
+    } else if (action === 'edit-budget') {
+      openEditBudgetModal(id);
     } else if (action === 'edit-item') {
       openEditItemModal(id);
     } else if (action === 'delete-item') {
@@ -918,6 +1032,7 @@
       const fd = new FormData(form);
       const title = String(fd.get('title') || '').trim() || defaultBudgetTitle();
       const amountCents = parseCents(fd.get('amount'));
+      const budgetDate = String(fd.get('budgetDate') || '').trim() || todayISO();
 
       if (amountCents === null || String(fd.get('amount') || '').trim() === '') {
         showToast('Sila tetapkan jumlah bajet (contoh: 150.00).');
@@ -928,6 +1043,7 @@
       const newBudget = normalizeBudget({
         id: uid('bgt'),
         title,
+        budgetDate,
         budgetCents: amountCents,
         items: [],
         createdAt: new Date().toISOString(),
@@ -941,6 +1057,33 @@
       renderAll();
       switchTab('active');
       showToast(`Bajet "${title}" dicipta dan diaktifkan!`);
+    } else if (formId === 'form-edit-budget') {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const id = String(fd.get('budgetId') || '');
+      const title = String(fd.get('title') || '').trim();
+      const amountCents = parseCents(fd.get('amount'));
+      const budgetDate = String(fd.get('budgetDate') || '').trim() || todayISO();
+
+      if (!title) {
+        showToast('Sila masukkan tajuk bajet.');
+        return;
+      }
+      if (amountCents === null || String(fd.get('amount') || '').trim() === '') {
+        showToast('Sila masukkan jumlah bajet yang sah.');
+        return;
+      }
+
+      const b = budgets.find((x) => x.id === id);
+      if (b) {
+        b.title = title;
+        b.budgetCents = amountCents;
+        b.budgetDate = budgetDate;
+        await persistBudget(b);
+        renderAll();
+        closeModal();
+        showToast('Bajet dikemas kini.');
+      }
     } else if (formId === 'form-edit-item') {
       e.preventDefault();
       const active = getActiveBudget();
