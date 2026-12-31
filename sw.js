@@ -1,11 +1,14 @@
-const CACHE_NAME = 'bajetbeli-v2.0.0';
+const CACHE_NAME = 'bajetbeli-v3.0.1';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './icons/apple-touch-icon.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {

@@ -1,22 +1,24 @@
 <!DOCTYPE html>
-<html lang="ms" data-theme="high-contrast" data-text-size="normal">
+<html lang="ms" data-theme="high-contrast">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="BajetBeli" />
   <meta name="description" content="BajetBeli — Aplikasi PWA luar talian untuk mengira dan menjejak bajet beli-belah di dalam kedai secara masa nyata." />
   <title>BajetBeli — Penjejak Bajet Kedai</title>
   <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <script>
     (function () {
       try {
         var theme = localStorage.getItem('bajetbeli_theme') || 'high-contrast';
         if (theme !== 'light' && theme !== 'dark' && theme !== 'high-contrast') theme = 'high-contrast';
-        var textSize = localStorage.getItem('bajetbeli_text_size') === 'large' ? 'large' : 'normal';
         document.documentElement.setAttribute('data-theme', theme);
-        document.documentElement.setAttribute('data-text-size', textSize);
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) {
           meta.setAttribute('content', theme === 'light' ? '#F8FAFC' : theme === 'dark' ? '#0F172A' : '#000000');
@@ -28,180 +30,211 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header, Display Controls & Navigation Tabs -->
+    <!-- Top Header & 3 Clean Tabs -->
     <header class="app-header">
       <div class="header-top">
         <div class="brand">
-          <img src="./icon.svg" alt="" class="brand-icon" width="36" height="36" />
+          <img src="./icons/icon-192.png" alt="" class="brand-icon" width="38" height="38" />
           <div class="brand-text">
             <h1 class="brand-title">BajetBeli</h1>
             <div id="draft-status" class="draft-status" aria-live="polite">
               <span class="status-dot"></span>
-              <span id="draft-status-text">Draf Auto-Simpan</span>
+              <span id="draft-status-text">Auto-Simpan Aktif</span>
             </div>
           </div>
         </div>
-        <button id="btn-install" class="btn btn-sm btn-ghost" hidden aria-label="Pasang Aplikasi">📲 Pasang</button>
       </div>
 
-      <!-- 3-Theme Switcher + Text Size Toggle -->
-      <div class="display-bar" aria-label="Tetapan Paparan">
-        <div class="theme-switcher" role="group" aria-label="Pilihan Tema">
-          <button type="button" class="theme-btn" data-set-theme="light" aria-pressed="false">☀️ Cerah</button>
-          <button type="button" class="theme-btn" data-set-theme="dark" aria-pressed="false">🌙 Gelap</button>
-          <button type="button" class="theme-btn" data-set-theme="high-contrast" aria-pressed="true">👁️ Kontras</button>
-        </div>
-        <button type="button" id="btn-text-size" class="btn btn-sm text-size-btn" aria-pressed="false" title="Tukar saiz teks Normal atau Besar">
-          Aa: <span id="text-size-label">Normal</span>
-        </button>
-      </div>
-
-      <nav class="tab-nav" role="tablist" aria-label="Paparan Utama">
+      <nav class="tab-nav tab-nav-3" role="tablist" aria-label="Paparan Utama">
         <button type="button" id="tab-btn-active" class="tab-btn active" role="tab" aria-selected="true" data-tab="active">
-          🛒 Sesi Aktif
+          🛒 Aktif
         </button>
-        <button type="button" id="tab-btn-history" class="tab-btn" role="tab" aria-selected="false" data-tab="history">
-          🗂️ Rekod <span id="saved-count-badge" class="pill-badge">0</span>
+        <button type="button" id="tab-btn-budgets" class="tab-btn" role="tab" aria-selected="false" data-tab="budgets">
+          🗂️ Bajet <span id="budgets-count-badge" class="pill-badge">0</span>
+        </button>
+        <button type="button" id="tab-btn-settings" class="tab-btn" role="tab" aria-selected="false" data-tab="settings">
+          ⚙️ Tetapan
         </button>
       </nav>
     </header>
 
-    <!-- View 1: Active Shopping Session -->
+    <!-- View 1: Active Budget Workspace -->
     <main id="view-active" class="main-view">
-      <!-- Sticky Budget Summary Card -->
-      <section id="summary-card" class="summary-card status-safe" aria-label="Ringkasan Bajet">
-        <div class="summary-top">
-          <div class="budget-edit-wrap">
-            <label for="input-budget" class="summary-label">Bajet Asal (RM)</label>
-            <div class="budget-input-row">
-              <span class="currency-prefix">RM</span>
-              <input
-                id="input-budget"
-                class="budget-input"
-                type="text"
-                inputmode="decimal"
-                placeholder="0.00"
-                autocomplete="off"
-                aria-label="Bajet Asal dalam Ringgit Malaysia"
-              />
-            </div>
-          </div>
-          <div class="spent-wrap">
-            <span class="summary-label">Dibelanjakan</span>
-            <strong id="display-spent" class="spent-value">RM 0.00</strong>
-          </div>
-        </div>
-
-        <div class="remaining-wrap">
-          <div class="remaining-head">
-            <span class="summary-label">Baki Tinggal</span>
-            <span id="budget-warning-badge" class="warning-badge" hidden>⚠️ Melebihi Bajet!</span>
-          </div>
-          <div id="display-remaining" class="remaining-value">RM 0.00</div>
-        </div>
-
-        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="budget-progressbar">
-          <div id="budget-progress-fill" class="progress-fill" style="width: 0%"></div>
-        </div>
-        <div class="progress-meta">
-          <span id="progress-pct-text">0% digunakan</span>
-          <span id="item-count-text">0 barang</span>
+      <!-- Empty State (Default when no budget is active) -->
+      <section id="no-budget-state" class="card empty-budget-card">
+        <div class="empty-budget-icon">🛒</div>
+        <h2 class="empty-budget-title">Tiada Bajet Aktif</h2>
+        <p class="section-sub">Cipta bajet dan tetapkan jumlah bajet anda sebelum mula menambah senarai barang.</p>
+        <button type="button" id="btn-create-budget-empty" class="btn btn-primary btn-add-full">
+          + Cipta Bajet Baru
+        </button>
+        <div id="inactive-budgets-quick" class="quick-budgets-wrap" hidden>
+          <div class="quick-budgets-label">Atau aktifkan bajet sedia ada:</div>
+          <div id="inactive-budgets-list" class="quick-budgets-list"></div>
         </div>
       </section>
 
-      <!-- Fast In-Store Item Entry Form -->
-      <section class="card entry-card" aria-label="Tambah Barang Baru">
-        <form id="form-add-item" class="entry-form" novalidate>
-          <div class="field">
-            <label for="input-item-name" class="field-label">Nama Barang</label>
-            <input
-              id="input-item-name"
-              class="input"
-              type="text"
-              placeholder="Contoh: Ayam segar / Beras"
-              autocomplete="off"
-              required
-            />
+      <!-- Active Budget Dashboard (Shown ONLY when 1 budget is active) -->
+      <div id="active-dashboard" class="active-dashboard" hidden>
+        <div class="active-budget-bar">
+          <div class="active-budget-info">
+            <span class="badge badge-safe">● Aktif</span>
+            <h2 id="active-budget-name" class="active-budget-name">Bajet</h2>
+          </div>
+          <button type="button" id="btn-deactivate-budget" class="btn btn-sm btn-secondary">Tutup Bajet</button>
+        </div>
+
+        <!-- Sticky Budget Summary Card -->
+        <section id="summary-card" class="summary-card status-safe" aria-label="Ringkasan Bajet">
+          <div class="summary-top">
+            <div class="budget-edit-wrap">
+              <label for="input-budget" class="summary-label">Bajet Asal (RM)</label>
+              <div class="budget-input-row">
+                <span class="currency-prefix">RM</span>
+                <input
+                  id="input-budget"
+                  class="budget-input"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="0.00"
+                  autocomplete="off"
+                  aria-label="Bajet Asal dalam Ringgit Malaysia"
+                />
+              </div>
+            </div>
+            <div class="spent-wrap">
+              <span class="summary-label">Dibelanjakan</span>
+              <strong id="display-spent" class="spent-value">RM 0.00</strong>
+            </div>
           </div>
 
-          <div class="entry-pair">
-            <div class="field field-price">
-              <label for="input-item-price" class="field-label">Harga (RM)</label>
+          <div class="remaining-wrap">
+            <div class="remaining-head">
+              <span class="summary-label">Baki Tinggal</span>
+              <span id="budget-warning-badge" class="warning-badge" hidden>⚠️ Melebihi Bajet!</span>
+            </div>
+            <div id="display-remaining" class="remaining-value">RM 0.00</div>
+          </div>
+
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="budget-progressbar">
+            <div id="budget-progress-fill" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="progress-pct-text">0% digunakan</span>
+            <span id="item-count-text">0 barang</span>
+          </div>
+        </section>
+
+        <!-- Fast In-Store Item Entry Form (Price Optional!) -->
+        <section class="card entry-card" aria-label="Tambah Barang Baru">
+          <form id="form-add-item" class="entry-form" novalidate>
+            <div class="field">
+              <label for="input-item-name" class="field-label">Nama Barang *</label>
               <input
-                id="input-item-price"
+                id="input-item-name"
                 class="input"
                 type="text"
-                inputmode="decimal"
-                placeholder="0.00"
+                placeholder="Contoh: Ayam segar / Beras"
                 autocomplete="off"
                 required
               />
             </div>
 
-            <div class="field field-qty">
-              <label for="input-item-qty" class="field-label">Kuantiti</label>
-              <div class="qty-stepper">
-                <button type="button" id="btn-qty-minus" class="qty-btn" aria-label="Kurangkan kuantiti">−</button>
+            <div class="entry-pair">
+              <div class="field field-price">
+                <label for="input-item-price" class="field-label">Harga RM (Pilihan)</label>
                 <input
-                  id="input-item-qty"
-                  class="qty-input"
-                  type="number"
-                  inputmode="numeric"
-                  min="1"
-                  max="999"
-                  value="1"
-                  aria-label="Kuantiti"
+                  id="input-item-price"
+                  class="input"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="Isi nanti pun boleh"
+                  autocomplete="off"
                 />
-                <button type="button" id="btn-qty-plus" class="qty-btn" aria-label="Tambahkan kuantiti">+</button>
+              </div>
+
+              <div class="field field-qty">
+                <label for="input-item-qty" class="field-label">Kuantiti</label>
+                <div class="qty-stepper">
+                  <button type="button" id="btn-qty-minus" class="qty-btn" aria-label="Kurangkan kuantiti">−</button>
+                  <input
+                    id="input-item-qty"
+                    class="qty-input"
+                    type="number"
+                    inputmode="numeric"
+                    min="1"
+                    max="999"
+                    value="1"
+                    aria-label="Kuantiti"
+                  />
+                  <button type="button" id="btn-qty-plus" class="qty-btn" aria-label="Tambahkan kuantiti">+</button>
+                </div>
               </div>
             </div>
+
+            <button type="submit" id="btn-add-item" class="btn btn-primary btn-add-full">
+              + Tambah Barang
+            </button>
+          </form>
+        </section>
+
+        <!-- Added Items List -->
+        <section class="items-section" aria-label="Senarai Barang">
+          <div class="section-head">
+            <h3 class="section-title">Senarai Barang</h3>
+            <span id="checked-summary" class="section-sub">0/0 dalam troli</span>
           </div>
-
-          <button type="submit" id="btn-add-item" class="btn btn-primary btn-add-full">
-            + Tambah Barang
-          </button>
-        </form>
-      </section>
-
-      <!-- Added Items List -->
-      <section class="items-section" aria-label="Senarai Barang">
-        <div class="section-head">
-          <h2 class="section-title">Senarai Barang</h2>
-          <span id="checked-summary" class="section-sub">0/0 dalam troli</span>
-        </div>
-        <div id="items-list" class="items-list"></div>
-      </section>
-
-      <!-- Bottom Session Actions -->
-      <div class="session-actions">
-        <button type="button" id="btn-reset-draft" class="btn btn-secondary">
-          ↺ Sesi Baru
-        </button>
-        <button type="button" id="btn-save-permanent" class="btn btn-success">
-          💾 Simpan Kekal
-        </button>
+          <div id="items-list" class="items-list"></div>
+        </section>
       </div>
     </main>
 
-    <!-- View 2: Saved Sessions History -->
-    <main id="view-history" class="main-view" hidden>
-      <section class="card backup-card">
-        <div class="backup-head">
+    <!-- View 2: All Budgets Management -->
+    <main id="view-budgets" class="main-view" hidden>
+      <section class="card">
+        <div class="section-head" style="margin-bottom:0.5rem;">
           <div>
-            <h2 class="section-title">Sandaran &amp; Pulih</h2>
-            <p class="section-sub">Eksport atau import semua rekod tersimpan (JSON).</p>
+            <h2 class="section-title">Senarai Bajet Anda</h2>
+            <p class="section-sub">Anda boleh cipta banyak bajet, tetapi hanya 1 bajet aktif pada satu masa.</p>
           </div>
-          <div class="backup-btns">
-            <button type="button" id="btn-export-json" class="btn btn-secondary">⬇️ Eksport JSON</button>
-            <label class="btn btn-secondary file-label">
-              ⬆️ Import JSON
-              <input type="file" id="input-import-json" accept="application/json,.json" hidden />
-            </label>
-          </div>
+        </div>
+        <button type="button" id="btn-create-budget-tab" class="btn btn-primary btn-add-full">
+          + Cipta Bajet Baru
+        </button>
+      </section>
+
+      <section id="budgets-list" class="saved-list" aria-label="Senarai Semua Bajet"></section>
+    </main>
+
+    <!-- View 3: Settings Tab (All settings consolidated here) -->
+    <main id="view-settings" class="main-view" hidden>
+      <section class="card settings-card">
+        <h2 class="section-title">Tema Paparan</h2>
+        <p class="section-sub">Pilih mod warna yang paling selesa untuk mata anda.</p>
+        <div class="theme-switcher theme-switcher-vertical" role="group" aria-label="Pilihan Tema">
+          <button type="button" class="theme-btn" data-set-theme="light" aria-pressed="false">☀️ Cerah (Light)</button>
+          <button type="button" class="theme-btn" data-set-theme="dark" aria-pressed="false">🌙 Gelap (Dark)</button>
+          <button type="button" class="theme-btn" data-set-theme="high-contrast" aria-pressed="true">👁️ Kontras Tinggi (Mesra Rabun)</button>
         </div>
       </section>
 
-      <section id="saved-sessions-list" class="saved-list" aria-label="Senarai Rekod Tersimpan"></section>
+      <section class="card settings-card">
+        <h2 class="section-title">Sandaran &amp; Pulih Data</h2>
+        <p class="section-sub">Eksport atau import semua bajet &amp; senarai barang anda dalam format JSON.</p>
+        <div class="backup-btns">
+          <button type="button" id="btn-export-json" class="btn btn-secondary">⬇️ Eksport JSON</button>
+          <label class="btn btn-secondary file-label">
+            ⬆️ Import JSON
+            <input type="file" id="input-import-json" accept="application/json,.json" hidden />
+          </label>
+        </div>
+      </section>
+
+      <section class="card settings-card">
+        <h2 class="section-title">Aplikasi (PWA)</h2>
+        <p class="section-sub">Pasang BajetBeli ke skrin utama iPhone atau Android untuk akses luar talian.</p>
+        <button type="button" id="btn-install" class="btn btn-primary btn-add-full">📲 Pasang ke Skrin Utama</button>
+      </section>
     </main>
   </div>
 

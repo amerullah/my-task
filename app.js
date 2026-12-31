@@ -1,14 +1,14 @@
 (() => {
   'use strict';
 
-  const DRAFT_KEY = 'bajetbeli_active_draft';
-  const SAVED_FALLBACK_KEY = 'bajetbeli_saved_sessions';
+  const ACTIVE_ID_KEY = 'bajetbeli_active_budget_id';
+  const BUDGETS_FALLBACK_KEY = 'bajetbeli_budgets_v2';
   const THEME_KEY = 'bajetbeli_theme';
-  const TEXT_SIZE_KEY = 'bajetbeli_text_size';
   const DB_NAME = 'bajetbeli_db';
   const DB_VERSION = 1;
   const STORE_NAME = 'sessions';
 
+  /* ===== Theme Management ===== */
   function loadTheme() {
     const t = localStorage.getItem(THEME_KEY);
     return t === 'light' || t === 'dark' || t === 'high-contrast' ? t : 'high-contrast';
@@ -29,22 +29,6 @@
     });
   }
 
-  function loadTextSize() {
-    return localStorage.getItem(TEXT_SIZE_KEY) === 'large' ? 'large' : 'normal';
-  }
-
-  function applyTextSize(nextSize) {
-    const valid = nextSize === 'large' ? 'large' : 'normal';
-    document.documentElement.setAttribute('data-text-size', valid);
-    try {
-      localStorage.setItem(TEXT_SIZE_KEY, valid);
-    } catch {}
-    const btn = document.getElementById('btn-text-size');
-    const label = document.getElementById('text-size-label');
-    if (btn) btn.setAttribute('aria-pressed', String(valid === 'large'));
-    if (label) label.textContent = valid === 'large' ? 'Besar' : 'Normal';
-  }
-
   /* ===== Utility & Integer Cents Math ===== */
   function uid(prefix = 'id') {
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -62,12 +46,7 @@
   function parseCents(raw) {
     if (raw === null || raw === undefined) return null;
     const cleaned = String(raw).trim().replace(',', '.');
-    if (cleaned === '') return 0;
-    if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) {
-      const n = Number(cleaned);
-      if (!Number.isFinite(n) || n < 0) return null;
-      return Math.round(n * 100);
-    }
+    if (cleaned === '') return null;
     const n = Number(cleaned);
     if (!Number.isFinite(n) || n < 0) return null;
     return Math.round(n * 100);
@@ -104,17 +83,17 @@
         minute: '2-digit'
       });
     } catch {
-      return iso;
+      return iso || '';
     }
   }
 
-  function defaultSessionTitle() {
+  function defaultBudgetTitle() {
     const d = new Date();
     const dateStr = d.toLocaleDateString('ms-MY', { day: 'numeric', month: 'short', year: 'numeric' });
     return `Belian ${dateStr}`;
   }
 
-  /* ===== IndexedDB Permanent Storage (with localStorage fallback) ===== */
+  /* ===== IndexedDB Storage (with localStorage fallback) ===== */
   function openDB() {
     return new Promise((resolve, reject) => {
       if (!('indexedDB' in window)) {
@@ -133,9 +112,9 @@
     });
   }
 
-  function loadFallbackSessions() {
+  function loadFallbackBudgets() {
     try {
-      const raw = localStorage.getItem(SAVED_FALLBACK_KEY);
+      const raw = localStorage.getItem(BUDGETS_FALLBACK_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch {
@@ -143,52 +122,69 @@
     }
   }
 
-  function saveFallbackSessions(list) {
+  function saveFallbackBudgets(list) {
     try {
-      localStorage.setItem(SAVED_FALLBACK_KEY, JSON.stringify(list));
-    } catch {
-      // ignore quota errors
-    }
+      localStorage.setItem(BUDGETS_FALLBACK_KEY, JSON.stringify(list));
+    } catch {}
   }
 
-  async function dbGetAllSessions() {
+  function normalizeBudget(b) {
+    return {
+      id: b.id || uid('bgt'),
+      title: String(b.title || 'Bajet'),
+      budgetCents: Math.max(0, Number(b.budgetCents) || 0),
+      createdAt: b.createdAt || b.savedAt || new Date().toISOString(),
+      updatedAt: b.updatedAt || b.savedAt || new Date().toISOString(),
+      items: Array.isArray(b.items)
+        ? b.items.map((it) => ({
+            id: it.id || uid('itm'),
+            name: String(it.name || ''),
+            hasPrice: typeof it.hasPrice === 'boolean' ? it.hasPrice : Number(it.unitPriceCents) > 0,
+            unitPriceCents: Math.max(0, Number(it.unitPriceCents) || 0),
+            qty: Math.max(1, Number(it.qty) || 1),
+            checked: Boolean(it.checked)
+          }))
+        : []
+    };
+  }
+
+  async function dbGetAllBudgets() {
     try {
       const db = await openDB();
-      return await new Promise((resolve, reject) => {
+      const rows = await new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readonly');
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.getAll();
-        req.onsuccess = () => {
-          const rows = Array.isArray(req.result) ? req.result : [];
-          rows.sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
-          resolve(rows);
-        };
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
         req.onerror = () => reject(req.error);
       });
+      const normalized = rows.map(normalizeBudget);
+      normalized.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+      saveFallbackBudgets(normalized);
+      return normalized;
     } catch {
-      const rows = loadFallbackSessions();
-      rows.sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
+      const rows = loadFallbackBudgets().map(normalizeBudget);
+      rows.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
       return rows;
     }
   }
 
-  async function dbPutSession(session) {
+  async function dbPutBudget(budget) {
+    const clean = normalizeBudget(budget);
     try {
       const db = await openDB();
       await new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(session);
+        tx.objectStore(STORE_NAME).put(clean);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
-    } catch {
-      const list = loadFallbackSessions().filter((s) => s.id !== session.id);
-      list.unshift(session);
-      saveFallbackSessions(list);
-    }
+    } catch {}
+    const list = loadFallbackBudgets().filter((b) => b.id !== clean.id);
+    list.unshift(clean);
+    saveFallbackBudgets(list);
   }
 
-  async function dbDeleteSession(id) {
+  async function dbDeleteBudget(id) {
     try {
       const db = await openDB();
       await new Promise((resolve, reject) => {
@@ -197,49 +193,42 @@
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
-    } catch {
-      const list = loadFallbackSessions().filter((s) => s.id !== id);
-      saveFallbackSessions(list);
-    }
+    } catch {}
+    saveFallbackBudgets(loadFallbackBudgets().filter((b) => b.id !== id));
   }
 
   /* ===== State ===== */
-  let draft = loadDraft();
-  let savedSessions = [];
+  let budgets = [];
+  let activeBudgetId = localStorage.getItem(ACTIVE_ID_KEY) || null;
   let activeTab = 'active';
   let deferredInstallPrompt = null;
-  let lastDeletedItem = null;
+  let lastDeleted = null;
 
-  function loadDraft() {
-    try {
-      const raw = localStorage.getItem(DRAFT_KEY);
-      if (!raw) return { budgetCents: 0, items: [], updatedAt: null };
-      const parsed = JSON.parse(raw);
-      return {
-        budgetCents: Math.max(0, Number(parsed.budgetCents) || 0),
-        items: Array.isArray(parsed.items) ? parsed.items : [],
-        updatedAt: parsed.updatedAt || null
-      };
-    } catch {
-      return { budgetCents: 0, items: [], updatedAt: null };
-    }
+  function getActiveBudget() {
+    if (!activeBudgetId) return null;
+    return budgets.find((b) => b.id === activeBudgetId) || null;
   }
 
-  function saveDraft() {
-    const now = new Date();
-    draft.updatedAt = now.toISOString();
+  function setActiveBudgetId(id) {
+    activeBudgetId = id || null;
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-    } catch {
-      // ignore storage errors
-    }
+      if (activeBudgetId) localStorage.setItem(ACTIVE_ID_KEY, activeBudgetId);
+      else localStorage.removeItem(ACTIVE_ID_KEY);
+    } catch {}
+  }
+
+  async function persistBudget(budget) {
+    if (!budget) return;
+    const now = new Date();
+    budget.updatedAt = now.toISOString();
+    await dbPutBudget(budget);
     const statusEl = document.getElementById('draft-status-text');
-    if (statusEl) statusEl.textContent = `Draf Auto-Simpan • ${formatTimeHHMMSS(now)}`;
+    if (statusEl) statusEl.textContent = `Auto-Simpan • ${formatTimeHHMMSS(now)}`;
   }
 
   function computeTotals(budgetCents, items) {
-    const totalSpentCents = items.reduce(
-      (sum, it) => sum + (Number(it.unitPriceCents) || 0) * (Number(it.qty) || 1),
+    const totalSpentCents = (items || []).reduce(
+      (sum, it) => sum + (it.hasPrice ? (Number(it.unitPriceCents) || 0) : 0) * (Number(it.qty) || 1),
       0
     );
     const remainingCents = budgetCents - totalSpentCents;
@@ -267,6 +256,12 @@
   }
 
   /* ===== DOM Refs ===== */
+  const noBudgetStateEl = document.getElementById('no-budget-state');
+  const activeDashboardEl = document.getElementById('active-dashboard');
+  const inactiveQuickWrap = document.getElementById('inactive-budgets-quick');
+  const inactiveQuickList = document.getElementById('inactive-budgets-list');
+  const activeBudgetNameEl = document.getElementById('active-budget-name');
+
   const inputBudget = document.getElementById('input-budget');
   const displaySpent = document.getElementById('display-spent');
   const displayRemaining = document.getElementById('display-remaining');
@@ -285,11 +280,13 @@
   const inputItemQty = document.getElementById('input-item-qty');
 
   const viewActive = document.getElementById('view-active');
-  const viewHistory = document.getElementById('view-history');
+  const viewBudgets = document.getElementById('view-budgets');
+  const viewSettings = document.getElementById('view-settings');
   const tabBtnActive = document.getElementById('tab-btn-active');
-  const tabBtnHistory = document.getElementById('tab-btn-history');
-  const savedCountBadge = document.getElementById('saved-count-badge');
-  const savedSessionsListEl = document.getElementById('saved-sessions-list');
+  const tabBtnBudgets = document.getElementById('tab-btn-budgets');
+  const tabBtnSettings = document.getElementById('tab-btn-settings');
+  const budgetsCountBadge = document.getElementById('budgets-count-badge');
+  const budgetsListEl = document.getElementById('budgets-list');
 
   const modalOverlay = document.getElementById('modal-overlay');
   const modalTitle = document.getElementById('modal-title');
@@ -336,18 +333,60 @@
 
   function switchTab(tab) {
     activeTab = tab;
-    const isActive = tab === 'active';
-    viewActive.hidden = !isActive;
-    viewHistory.hidden = isActive;
-    tabBtnActive.classList.toggle('active', isActive);
-    tabBtnHistory.classList.toggle('active', !isActive);
-    tabBtnActive.setAttribute('aria-selected', String(isActive));
-    tabBtnHistory.setAttribute('aria-selected', String(!isActive));
+    viewActive.hidden = tab !== 'active';
+    viewBudgets.hidden = tab !== 'budgets';
+    viewSettings.hidden = tab !== 'settings';
+
+    tabBtnActive.classList.toggle('active', tab === 'active');
+    tabBtnBudgets.classList.toggle('active', tab === 'budgets');
+    tabBtnSettings.classList.toggle('active', tab === 'settings');
+
+    tabBtnActive.setAttribute('aria-selected', String(tab === 'active'));
+    tabBtnBudgets.setAttribute('aria-selected', String(tab === 'budgets'));
+    tabBtnSettings.setAttribute('aria-selected', String(tab === 'settings'));
   }
 
   /* ===== Render Functions ===== */
-  function renderSummary() {
-    const { totalSpentCents, remainingCents, status, pctUsed } = computeTotals(draft.budgetCents, draft.items);
+  function renderActiveView() {
+    const active = getActiveBudget();
+
+    if (!active) {
+      noBudgetStateEl.hidden = false;
+      activeDashboardEl.hidden = true;
+
+      if (budgets.length > 0) {
+        inactiveQuickWrap.hidden = false;
+        inactiveQuickList.innerHTML = budgets
+          .slice(0, 5)
+          .map((b) => {
+            const { remainingCents } = computeTotals(b.budgetCents, b.items);
+            return `
+              <button type="button" class="btn btn-secondary btn-add-full" data-action="activate-budget" data-id="${escapeHtml(b.id)}">
+                🚀 ${escapeHtml(b.title)} (${formatRM(remainingCents)} baki)
+              </button>
+            `;
+          })
+          .join('');
+      } else {
+        inactiveQuickWrap.hidden = true;
+        inactiveQuickList.innerHTML = '';
+      }
+      return;
+    }
+
+    noBudgetStateEl.hidden = true;
+    activeDashboardEl.hidden = false;
+    activeBudgetNameEl.textContent = active.title;
+    if (document.activeElement !== inputBudget) {
+      inputBudget.value = formatCentsInput(active.budgetCents);
+    }
+
+    renderSummary(active);
+    renderItems(active);
+  }
+
+  function renderSummary(active) {
+    const { totalSpentCents, remainingCents, status, pctUsed } = computeTotals(active.budgetCents, active.items);
 
     displaySpent.textContent = formatRM(totalSpentCents);
     displayRemaining.textContent = formatRM(remainingCents);
@@ -359,33 +398,36 @@
     progressFill.style.width = `${pctUsed}%`;
     progressBar.setAttribute('aria-valuenow', String(pctUsed));
 
-    if (draft.budgetCents <= 0) {
+    if (active.budgetCents <= 0) {
       progressPctText.textContent = totalSpentCents > 0 ? 'Tiada bajet ditetapkan' : 'Tetapkan bajet di atas';
     } else {
       progressPctText.textContent = `${pctUsed}% digunakan`;
     }
 
-    const totalQty = draft.items.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
-    itemCountText.textContent = `${draft.items.length} jenis (${totalQty} unit)`;
+    const totalQty = active.items.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
+    const noPriceCount = active.items.filter((it) => !it.hasPrice).length;
+    itemCountText.textContent = noPriceCount > 0
+      ? `${active.items.length} jenis (${noPriceCount} belum berharga)`
+      : `${active.items.length} jenis (${totalQty} unit)`;
 
-    const checkedCount = draft.items.filter((it) => it.checked).length;
-    checkedSummary.textContent = `${checkedCount}/${draft.items.length} dalam troli`;
+    const checkedCount = active.items.filter((it) => it.checked).length;
+    checkedSummary.textContent = `${checkedCount}/${active.items.length} dalam troli`;
   }
 
-  function renderItems() {
-    if (draft.items.length === 0) {
+  function renderItems(active) {
+    if (active.items.length === 0) {
       itemsListEl.innerHTML = `
         <div class="empty-state">
           Belum ada barang dimasukkan.<br />
-          Taip nama dan harga di atas untuk mula menjejak bajet anda!
+          Taip nama barang (harga boleh isi kemudian) untuk mula!
         </div>
       `;
       return;
     }
 
-    itemsListEl.innerHTML = draft.items
+    itemsListEl.innerHTML = active.items
       .map((item) => {
-        const subtotal = (Number(item.unitPriceCents) || 0) * (Number(item.qty) || 1);
+        const subtotal = item.hasPrice ? (Number(item.unitPriceCents) || 0) * (Number(item.qty) || 1) : 0;
         return `
           <article class="item-card ${item.checked ? 'is-checked' : ''}" data-item-id="${escapeHtml(item.id)}">
             <div class="item-row-top">
@@ -403,17 +445,21 @@
             </div>
 
             <div class="item-row-mid">
-              <span class="item-meta">${formatRM(item.unitPriceCents)} × ${item.qty}</span>
-              <span class="item-subtotal">${formatRM(subtotal)}</span>
+              ${item.hasPrice
+                ? `<span class="item-meta">${formatRM(item.unitPriceCents)} × ${item.qty}</span>
+                   <span class="item-subtotal">${formatRM(subtotal)}</span>`
+                : `<span class="item-meta">Kuantiti: ${item.qty}</span>
+                   <span class="badge-noprice">Belum ada harga</span>`
+              }
             </div>
 
             <div class="item-row-actions">
               <button
                 type="button"
-                class="btn btn-sm btn-secondary"
+                class="btn btn-sm ${item.hasPrice ? 'btn-secondary' : 'btn-primary'}"
                 data-action="edit-item"
                 data-id="${escapeHtml(item.id)}"
-              >✏️ Sunting</button>
+              >${item.hasPrice ? '✏️ Sunting' : '💰 Masuk Harga'}</button>
               <button
                 type="button"
                 class="btn btn-sm btn-danger"
@@ -428,37 +474,47 @@
       .join('');
   }
 
-  function renderSavedSessions() {
-    savedCountBadge.textContent = String(savedSessions.length);
+  function renderBudgetsList() {
+    budgetsCountBadge.textContent = String(budgets.length);
 
-    if (savedSessions.length === 0) {
-      savedSessionsListEl.innerHTML = `
+    if (budgets.length === 0) {
+      budgetsListEl.innerHTML = `
         <div class="empty-state">
-          Tiada rekod sesi tersimpan lagi.<br />
-          Tekan <strong>💾 Simpan Kekal</strong> pada tab Sesi Aktif selepas selesai membeli-belah.
+          Belum ada bajet dicipta.<br />
+          Tekan <strong>+ Cipta Bajet Baru</strong> di atas untuk mula.
         </div>
       `;
       return;
     }
 
-    savedSessionsListEl.innerHTML = savedSessions
-      .map((s) => {
-        const { totalSpentCents, remainingCents, status } = computeTotals(s.budgetCents, s.items || []);
+    const sorted = [...budgets].sort((a, b) => {
+      if (a.id === activeBudgetId) return -1;
+      if (b.id === activeBudgetId) return 1;
+      return new Date(b.updatedAt) - new Date(a.updatedAt);
+    });
+
+    budgetsListEl.innerHTML = sorted
+      .map((b) => {
+        const isCurrent = b.id === activeBudgetId;
+        const { totalSpentCents, remainingCents, status } = computeTotals(b.budgetCents, b.items);
         const badgeClass = status === 'over' ? 'badge-over' : status === 'warn' ? 'badge-warn' : 'badge-safe';
         const badgeText = status === 'over' ? 'Melebihi Bajet' : status === 'warn' ? 'Hampir Had' : 'Dalam Bajet';
 
         return `
-          <article class="saved-card" data-session-id="${escapeHtml(s.id)}">
+          <article class="saved-card ${isCurrent ? 'is-active-budget' : ''}" data-budget-id="${escapeHtml(b.id)}">
             <div class="saved-top">
-              <span class="badge ${badgeClass}">${badgeText}</span>
-              <h3 class="saved-title">${escapeHtml(s.title)}</h3>
-              <div class="saved-date">${escapeHtml(formatDateDisplay(s.savedAt))} • ${(s.items || []).length} barang</div>
+              <div class="saved-badges">
+                ${isCurrent ? '<span class="badge badge-safe">● Aktif Sekarang</span>' : '<span class="badge badge-neutral">Tidak Aktif</span>'}
+                <span class="badge ${badgeClass}">${badgeText}</span>
+              </div>
+              <h3 class="saved-title">${escapeHtml(b.title)}</h3>
+              <div class="saved-date">${escapeHtml(formatDateDisplay(b.updatedAt))} • ${b.items.length} barang</div>
             </div>
 
             <div class="saved-stats">
               <div class="stat-row">
                 <span class="stat-label">Bajet Asal</span>
-                <span class="stat-val">${formatRM(s.budgetCents)}</span>
+                <span class="stat-val">${formatRM(b.budgetCents)}</span>
               </div>
               <div class="stat-row">
                 <span class="stat-label">Jumlah Belanja</span>
@@ -466,15 +522,18 @@
               </div>
               <div class="stat-row">
                 <span class="stat-label">Baki Tinggal</span>
-                <span class="stat-val">${formatRM(remainingCents)}</span>
+                <span class="stat-val ${remainingCents < 0 ? 'is-over' : ''}">${formatRM(remainingCents)}</span>
               </div>
             </div>
 
             <div class="saved-actions">
-              <button type="button" class="btn btn-sm btn-primary" data-action="load-session" data-id="${escapeHtml(s.id)}">📂 Buka</button>
-              <button type="button" class="btn btn-sm btn-secondary" data-action="copy-whatsapp" data-id="${escapeHtml(s.id)}">💬 WhatsApp</button>
-              <button type="button" class="btn btn-sm btn-secondary" data-action="export-csv" data-id="${escapeHtml(s.id)}">📄 CSV</button>
-              <button type="button" class="btn btn-sm btn-danger" data-action="confirm-delete-session" data-id="${escapeHtml(s.id)}">🗑️ Padam</button>
+              ${isCurrent
+                ? `<button type="button" class="btn btn-sm btn-secondary" data-action="deactivate-budget">⏸️ Tutup</button>`
+                : `<button type="button" class="btn btn-sm btn-primary" data-action="activate-budget" data-id="${escapeHtml(b.id)}">🚀 Aktifkan</button>`
+              }
+              <button type="button" class="btn btn-sm btn-secondary" data-action="copy-whatsapp" data-id="${escapeHtml(b.id)}">💬 WhatsApp</button>
+              <button type="button" class="btn btn-sm btn-secondary" data-action="export-csv" data-id="${escapeHtml(b.id)}">📄 CSV</button>
+              <button type="button" class="btn btn-sm btn-danger" data-action="confirm-delete-budget" data-id="${escapeHtml(b.id)}">🗑️ Padam</button>
             </div>
           </article>
         `;
@@ -483,26 +542,50 @@
   }
 
   function renderAll() {
-    renderSummary();
-    renderItems();
+    renderActiveView();
+    renderBudgetsList();
   }
 
-  /* ===== Actions & Modals ===== */
+  /* ===== Modals ===== */
+  function openCreateBudgetModal() {
+    openModal('Cipta Bajet Baru', `
+      <form id="form-create-budget" class="entry-form">
+        <div class="field">
+          <label class="field-label" for="create-budget-title">Nama Bajet / Kedai *</label>
+          <input id="create-budget-title" class="input" name="title" type="text" required value="${escapeHtml(defaultBudgetTitle())}" placeholder="Contoh: Groceries Lotus's" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="create-budget-amount">Jumlah Bajet (RM) *</label>
+          <input id="create-budget-amount" class="input" name="amount" type="text" inputmode="decimal" required placeholder="Contoh: 150.00" />
+        </div>
+        <p class="section-sub">Bajet ini akan menjadi bajet aktif tunggal anda. Bajet terdahulu disimpan selamat di tab Bajet.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn btn-primary">🚀 Cipta &amp; Aktifkan</button>
+        </div>
+      </form>
+    `);
+    setTimeout(() => {
+      document.getElementById('create-budget-amount')?.focus();
+    }, 30);
+  }
+
   function openEditItemModal(id) {
-    const item = draft.items.find((it) => it.id === id);
+    const active = getActiveBudget();
+    const item = active?.items.find((it) => it.id === id);
     if (!item) return;
 
-    openModal('Sunting Barang', `
+    openModal(item.hasPrice ? 'Sunting Barang' : 'Masukkan Harga Barang', `
       <form id="form-edit-item" class="entry-form">
-        <input type="hidden" name="id" value="${escapeHtml(item.id)}" />
+        <input type="hidden" name="itemId" value="${escapeHtml(item.id)}" />
         <div class="field">
-          <label class="field-label" for="edit-item-name">Nama Barang</label>
+          <label class="field-label" for="edit-item-name">Nama Barang *</label>
           <input id="edit-item-name" class="input" name="name" type="text" required value="${escapeHtml(item.name)}" />
         </div>
-        <div class="entry-row">
+        <div class="entry-pair">
           <div class="field field-price">
-            <label class="field-label" for="edit-item-price">Harga (RM)</label>
-            <input id="edit-item-price" class="input" name="price" type="text" inputmode="decimal" required value="${(item.unitPriceCents / 100).toFixed(2)}" />
+            <label class="field-label" for="edit-item-price">Harga RM (Pilihan)</label>
+            <input id="edit-item-price" class="input" name="price" type="text" inputmode="decimal" placeholder="0.00" value="${item.hasPrice ? (item.unitPriceCents / 100).toFixed(2) : ''}" />
           </div>
           <div class="field field-qty">
             <label class="field-label" for="edit-item-qty">Kuantiti</label>
@@ -515,56 +598,16 @@
         </div>
       </form>
     `);
+
+    setTimeout(() => {
+      const target = item.hasPrice
+        ? document.getElementById('edit-item-name')
+        : document.getElementById('edit-item-price');
+      target?.focus();
+    }, 30);
   }
 
-  function openSavePermanentModal() {
-    if (draft.items.length === 0 && draft.budgetCents === 0) {
-      showToast('Masukkan bajet atau sekurang-kurangnya satu barang dahulu.');
-      return;
-    }
-
-    openModal('Simpan Kekal ke Peranti', `
-      <form id="form-save-permanent" class="entry-form">
-        <div class="field">
-          <label class="field-label" for="save-session-title">Nama Sesi / Kedai</label>
-          <input id="save-session-title" class="input" name="title" type="text" required value="${escapeHtml(defaultSessionTitle())}" placeholder="Contoh: Groceries Lotus's" />
-        </div>
-        <p class="section-sub">Rekod lengkap akan disimpan secara kekal di dalam peranti anda.</p>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>
-          <button type="submit" class="btn btn-success">💾 Simpan Kekal</button>
-        </div>
-      </form>
-    `);
-    const titleInput = document.getElementById('save-session-title');
-    if (titleInput) titleInput.select();
-  }
-
-  function openPostSaveChoiceModal(title) {
-    openModal('Berjaya Disimpan!', `
-      <p style="margin:0;">Sesi <strong>${escapeHtml(title)}</strong> telah disimpan ke dalam <em>Rekod Tersimpan</em>.</p>
-      <div class="modal-actions" style="justify-content:stretch;flex-direction:column;">
-        <button type="button" class="btn btn-primary" data-action="clear-draft-after-save">✨ Mula Sesi Baru (Kosongkan Draf)</button>
-        <button type="button" class="btn btn-secondary" data-action="close-modal">✏️ Teruskan Sunting Draf Ini</button>
-      </div>
-    `);
-  }
-
-  function openResetConfirmModal() {
-    if (draft.items.length === 0 && draft.budgetCents === 0) {
-      showToast('Draf sudah kosong.');
-      return;
-    }
-
-    openModal('Mula Sesi Baru?', `
-      <p style="margin:0;">Tindakan ini akan mengosongkan bajet dan senarai barang dalam draf semasa. Rekod yang telah disimpan kekal tidak akan terjejas.</p>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>
-        <button type="button" class="btn btn-danger" data-action="confirm-reset-draft">Kosongkan Draf</button>
-      </div>
-    `);
-  }
-
+  /* ===== Export & Clipboard ===== */
   function downloadFile(filename, content, mime) {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -577,48 +620,51 @@
     URL.revokeObjectURL(url);
   }
 
-  function exportSessionCSV(session) {
+  function exportBudgetCSV(budget) {
     const esc = (val) => {
       const str = String(val ?? '');
       return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
     };
-    const { totalSpentCents, remainingCents } = computeTotals(session.budgetCents, session.items || []);
+    const { totalSpentCents, remainingCents } = computeTotals(budget.budgetCents, budget.items);
     const rows = [
-      ['Sesi', session.title],
-      ['Tarikh', formatDateDisplay(session.savedAt)],
-      ['Bajet Asal (RM)', (session.budgetCents / 100).toFixed(2)],
+      ['Bajet', budget.title],
+      ['Tarikh', formatDateDisplay(budget.updatedAt)],
+      ['Bajet Asal (RM)', (budget.budgetCents / 100).toFixed(2)],
       ['Jumlah Belanja (RM)', (totalSpentCents / 100).toFixed(2)],
       ['Baki Tinggal (RM)', (remainingCents / 100).toFixed(2)],
       [],
       ['Nama Barang', 'Harga Seunit (RM)', 'Kuantiti', 'Jumlah (RM)', 'Status']
     ];
-    (session.items || []).forEach((it) => {
-      const sub = ((it.unitPriceCents * it.qty) / 100).toFixed(2);
+    budget.items.forEach((it) => {
+      const unitStr = it.hasPrice ? (it.unitPriceCents / 100).toFixed(2) : 'Belum ada harga';
+      const subStr = it.hasPrice ? ((it.unitPriceCents * it.qty) / 100).toFixed(2) : '0.00';
       rows.push([
         it.name,
-        (it.unitPriceCents / 100).toFixed(2),
+        unitStr,
         String(it.qty),
-        sub,
+        subStr,
         it.checked ? 'Dalam Troli' : 'Belum Diambil'
       ]);
     });
     const csv = '\uFEFF' + rows.map((r) => r.map(esc).join(',')).join('\n');
-    const safeName = session.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'bajetbeli';
+    const safeName = budget.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'bajetbeli';
     downloadFile(`${safeName}.csv`, csv, 'text/csv;charset=utf-8');
     showToast('Fail CSV berjaya dimuat turun.');
   }
 
-  async function copyWhatsAppSummary(session) {
-    const { totalSpentCents, remainingCents } = computeTotals(session.budgetCents, session.items || []);
+  async function copyWhatsAppSummary(budget) {
+    const { totalSpentCents, remainingCents } = computeTotals(budget.budgetCents, budget.items);
     const lines = [
-      `🛒 *${session.title}*`,
-      `📅 ${formatDateDisplay(session.savedAt)}`,
+      `🛒 *${budget.title}*`,
+      `📅 ${formatDateDisplay(budget.updatedAt)}`,
       `━━━━━━━━━━━━━━`,
-      ...(session.items || []).map(
-        (it, idx) => `${idx + 1}. ${it.name} (${formatRM(it.unitPriceCents)} × ${it.qty}) = *${formatRM(it.unitPriceCents * it.qty)}*`
+      ...budget.items.map((it, idx) =>
+        it.hasPrice
+          ? `${idx + 1}. ${it.name} (${formatRM(it.unitPriceCents)} × ${it.qty}) = *${formatRM(it.unitPriceCents * it.qty)}*`
+          : `${idx + 1}. ${it.name} (× ${it.qty}) — _Belum ada harga_`
       ),
       `━━━━━━━━━━━━━━`,
-      `💰 Bajet Asal: ${formatRM(session.budgetCents)}`,
+      `💰 Bajet Asal: ${formatRM(budget.budgetCents)}`,
       `🧾 Jumlah Belanja: *${formatRM(totalSpentCents)}*`,
       `💵 Baki Tinggal: *${formatRM(remainingCents)}*`
     ];
@@ -640,18 +686,33 @@
 
   /* ===== Event Listeners ===== */
   tabBtnActive.addEventListener('click', () => switchTab('active'));
-  tabBtnHistory.addEventListener('click', () => switchTab('history'));
+  tabBtnBudgets.addEventListener('click', () => switchTab('budgets'));
+  tabBtnSettings.addEventListener('click', () => switchTab('settings'));
 
-  inputBudget.addEventListener('input', () => {
-    const cents = parseCents(inputBudget.value);
+  document.getElementById('btn-create-budget-empty').addEventListener('click', openCreateBudgetModal);
+  document.getElementById('btn-create-budget-tab').addEventListener('click', openCreateBudgetModal);
+
+  document.getElementById('btn-deactivate-budget').addEventListener('click', () => {
+    setActiveBudgetId(null);
+    renderAll();
+    showToast('Bajet ditutup.');
+  });
+
+  inputBudget.addEventListener('input', async () => {
+    const active = getActiveBudget();
+    if (!active) return;
+    const raw = inputBudget.value.trim();
+    const cents = raw === '' ? 0 : parseCents(raw);
     if (cents === null) return;
-    draft.budgetCents = cents;
-    saveDraft();
-    renderSummary();
+    active.budgetCents = cents;
+    renderSummary(active);
+    renderBudgetsList();
+    await persistBudget(active);
   });
 
   inputBudget.addEventListener('blur', () => {
-    inputBudget.value = formatCentsInput(draft.budgetCents);
+    const active = getActiveBudget();
+    if (active) inputBudget.value = formatCentsInput(active.budgetCents);
   });
 
   document.getElementById('btn-qty-minus').addEventListener('click', () => {
@@ -664,10 +725,13 @@
     inputItemQty.value = String(Math.min(999, cur + 1));
   });
 
-  formAddItem.addEventListener('submit', (e) => {
+  formAddItem.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const active = getActiveBudget();
+    if (!active) return;
+
     const name = inputItemName.value.trim();
-    const priceCents = parseCents(inputItemPrice.value);
+    const rawPrice = inputItemPrice.value.trim();
     const qty = Math.max(1, Math.min(999, parseInt(inputItemQty.value, 10) || 1));
 
     if (!name) {
@@ -675,21 +739,30 @@
       inputItemName.focus();
       return;
     }
-    if (priceCents === null || inputItemPrice.value.trim() === '') {
-      showToast('Sila masukkan harga yang sah (contoh: 12.50).');
-      inputItemPrice.focus();
-      return;
+
+    let hasPrice = false;
+    let unitPriceCents = 0;
+    if (rawPrice !== '') {
+      const parsed = parseCents(rawPrice);
+      if (parsed === null) {
+        showToast('Sila masukkan harga yang sah (contoh: 12.50) atau biarkan kosong.');
+        inputItemPrice.focus();
+        return;
+      }
+      hasPrice = true;
+      unitPriceCents = parsed;
     }
 
-    draft.items.unshift({
+    active.items.unshift({
       id: uid('itm'),
       name,
-      unitPriceCents: priceCents,
+      hasPrice,
+      unitPriceCents,
       qty,
       checked: false
     });
 
-    saveDraft();
+    await persistBudget(active);
     renderAll();
 
     inputItemName.value = '';
@@ -698,18 +771,23 @@
     inputItemName.focus();
   });
 
-  document.getElementById('btn-reset-draft').addEventListener('click', openResetConfirmModal);
-  document.getElementById('btn-save-permanent').addEventListener('click', openSavePermanentModal);
   document.getElementById('btn-modal-close').addEventListener('click', closeModal);
   modalOverlay.addEventListener('click', (e) => {
     if (e.target === modalOverlay) closeModal();
+  });
+
+  document.querySelectorAll('.theme-btn[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.setTheme);
+    });
   });
 
   document.getElementById('btn-export-json').addEventListener('click', () => {
     const payload = {
       app: 'BajetBeli',
       exportedAt: new Date().toISOString(),
-      sessions: savedSessions
+      activeBudgetId,
+      budgets
     };
     downloadFile(
       `bajetbeli-backup-${new Date().toISOString().slice(0, 10)}.json`,
@@ -726,19 +804,23 @@
     reader.onload = async () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        const incoming = Array.isArray(parsed) ? parsed : parsed.sessions;
+        const incoming = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed.budgets)
+            ? parsed.budgets
+            : parsed.sessions;
         if (!Array.isArray(incoming)) throw new Error('Format tidak sah');
 
         let importedCount = 0;
-        for (const s of incoming) {
-          if (s && s.id && s.title && Array.isArray(s.items)) {
-            await dbPutSession(s);
+        for (const raw of incoming) {
+          if (raw && raw.title && Array.isArray(raw.items)) {
+            await dbPutBudget(raw);
             importedCount += 1;
           }
         }
-        savedSessions = await dbGetAllSessions();
-        renderSavedSessions();
-        showToast(`${importedCount} rekod berjaya diimport!`);
+        budgets = await dbGetAllBudgets();
+        renderAll();
+        showToast(`${importedCount} bajet berjaya diimport!`);
       } catch {
         showToast('Fail JSON tidak sah.');
       } finally {
@@ -756,83 +838,73 @@
 
     if (action === 'close-modal') {
       closeModal();
+    } else if (action === 'activate-budget') {
+      const target = budgets.find((b) => b.id === id);
+      if (!target) return;
+      setActiveBudgetId(target.id);
+      renderAll();
+      switchTab('active');
+      showToast(`Bajet "${target.title}" diaktifkan!`);
+    } else if (action === 'deactivate-budget') {
+      setActiveBudgetId(null);
+      renderAll();
+      showToast('Bajet ditutup.');
     } else if (action === 'edit-item') {
       openEditItemModal(id);
     } else if (action === 'delete-item') {
-      const idx = draft.items.findIndex((it) => it.id === id);
+      const active = getActiveBudget();
+      if (!active) return;
+      const idx = active.items.findIndex((it) => it.id === id);
       if (idx === -1) return;
-      const [removed] = draft.items.splice(idx, 1);
-      lastDeletedItem = { item: removed, index: idx };
-      saveDraft();
+      const [removed] = active.items.splice(idx, 1);
+      lastDeleted = { budgetId: active.id, item: removed, index: idx };
+      await persistBudget(active);
       renderAll();
       showToast(`"${removed.name}" dipadam.`, {
-        undoAction: () => {
-          if (!lastDeletedItem) return;
-          draft.items.splice(Math.min(lastDeletedItem.index, draft.items.length), 0, lastDeletedItem.item);
-          lastDeletedItem = null;
-          saveDraft();
+        undoAction: async () => {
+          if (!lastDeleted) return;
+          const b = budgets.find((x) => x.id === lastDeleted.budgetId);
+          if (!b) return;
+          b.items.splice(Math.min(lastDeleted.index, b.items.length), 0, lastDeleted.item);
+          lastDeleted = null;
+          await persistBudget(b);
           renderAll();
         }
       });
-    } else if (action === 'confirm-reset-draft') {
-      draft = { budgetCents: 0, items: [], updatedAt: null };
-      inputBudget.value = '';
-      saveDraft();
-      renderAll();
-      closeModal();
-      showToast('Sesi baru dimulakan.');
-    } else if (action === 'clear-draft-after-save') {
-      draft = { budgetCents: 0, items: [], updatedAt: null };
-      inputBudget.value = '';
-      saveDraft();
-      renderAll();
-      closeModal();
-      showToast('Draf dikosongkan untuk sesi baru.');
-    } else if (action === 'load-session') {
-      const s = savedSessions.find((x) => x.id === id);
-      if (!s) return;
-      draft = {
-        budgetCents: Number(s.budgetCents) || 0,
-        items: (s.items || []).map((it) => ({ ...it, id: it.id || uid('itm') })),
-        updatedAt: new Date().toISOString()
-      };
-      inputBudget.value = formatCentsInput(draft.budgetCents);
-      saveDraft();
-      renderAll();
-      switchTab('active');
-      showToast(`Sesi "${s.title}" dimuatkan ke draf.`);
     } else if (action === 'copy-whatsapp') {
-      const s = savedSessions.find((x) => x.id === id);
-      if (s) copyWhatsAppSummary(s);
+      const b = budgets.find((x) => x.id === id);
+      if (b) copyWhatsAppSummary(b);
     } else if (action === 'export-csv') {
-      const s = savedSessions.find((x) => x.id === id);
-      if (s) exportSessionCSV(s);
-    } else if (action === 'confirm-delete-session') {
-      const s = savedSessions.find((x) => x.id === id);
-      if (!s) return;
-      openModal('Padam Rekod?', `
-        <p style="margin:0;">Padam rekod <strong>${escapeHtml(s.title)}</strong> secara kekal?</p>
+      const b = budgets.find((x) => x.id === id);
+      if (b) exportBudgetCSV(b);
+    } else if (action === 'confirm-delete-budget') {
+      const b = budgets.find((x) => x.id === id);
+      if (!b) return;
+      openModal('Padam Bajet?', `
+        <p style="margin:0;">Padam bajet <strong>${escapeHtml(b.title)}</strong> secara kekal?</p>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>
-          <button type="button" class="btn btn-danger" data-action="delete-session" data-id="${escapeHtml(s.id)}">Padam</button>
+          <button type="button" class="btn btn-danger" data-action="delete-budget" data-id="${escapeHtml(b.id)}">Padam</button>
         </div>
       `);
-    } else if (action === 'delete-session') {
-      await dbDeleteSession(id);
-      savedSessions = await dbGetAllSessions();
-      renderSavedSessions();
+    } else if (action === 'delete-budget') {
+      await dbDeleteBudget(id);
+      if (activeBudgetId === id) setActiveBudgetId(null);
+      budgets = await dbGetAllBudgets();
+      renderAll();
       closeModal();
-      showToast('Rekod dipadam.');
+      showToast('Bajet dipadam.');
     }
   });
 
-  document.addEventListener('change', (e) => {
+  document.addEventListener('change', async (e) => {
     const el = e.target;
     if (el.dataset.action === 'toggle-check') {
-      const item = draft.items.find((it) => it.id === el.dataset.id);
+      const active = getActiveBudget();
+      const item = active?.items.find((it) => it.id === el.dataset.id);
       if (item) {
         item.checked = el.checked;
-        saveDraft();
+        await persistBudget(active);
         renderAll();
       }
     }
@@ -840,49 +912,74 @@
 
   document.addEventListener('submit', async (e) => {
     const form = e.target;
-    if (form.id === 'form-edit-item') {
+    const formId = form.getAttribute?.('id');
+    if (formId === 'form-create-budget') {
       e.preventDefault();
       const fd = new FormData(form);
-      const id = String(fd.get('id') || '');
-      const name = String(fd.get('name') || '').trim();
-      const priceCents = parseCents(fd.get('price'));
-      const qty = Math.max(1, Math.min(999, parseInt(String(fd.get('qty') || '1'), 10) || 1));
+      const title = String(fd.get('title') || '').trim() || defaultBudgetTitle();
+      const amountCents = parseCents(fd.get('amount'));
 
-      if (!name || priceCents === null) {
-        showToast('Sila masukkan nama dan harga yang sah.');
+      if (amountCents === null || String(fd.get('amount') || '').trim() === '') {
+        showToast('Sila tetapkan jumlah bajet (contoh: 150.00).');
+        document.getElementById('create-budget-amount')?.focus();
         return;
       }
 
-      const item = draft.items.find((it) => it.id === id);
+      const newBudget = normalizeBudget({
+        id: uid('bgt'),
+        title,
+        budgetCents: amountCents,
+        items: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+
+      budgets.unshift(newBudget);
+      await dbPutBudget(newBudget);
+      setActiveBudgetId(newBudget.id);
+      closeModal();
+      renderAll();
+      switchTab('active');
+      showToast(`Bajet "${title}" dicipta dan diaktifkan!`);
+    } else if (formId === 'form-edit-item') {
+      e.preventDefault();
+      const active = getActiveBudget();
+      if (!active) return;
+
+      const fd = new FormData(form);
+      const id = String(fd.get('itemId') || '');
+      const name = String(fd.get('name') || '').trim();
+      const rawPrice = String(fd.get('price') || '').trim();
+      const qty = Math.max(1, Math.min(999, parseInt(String(fd.get('qty') || '1'), 10) || 1));
+
+      if (!name) {
+        showToast('Sila masukkan nama barang.');
+        return;
+      }
+
+      let hasPrice = false;
+      let unitPriceCents = 0;
+      if (rawPrice !== '') {
+        const parsed = parseCents(rawPrice);
+        if (parsed === null) {
+          showToast('Sila masukkan harga yang sah.');
+          return;
+        }
+        hasPrice = true;
+        unitPriceCents = parsed;
+      }
+
+      const item = active.items.find((it) => it.id === id);
       if (item) {
         item.name = name;
-        item.unitPriceCents = priceCents;
+        item.hasPrice = hasPrice;
+        item.unitPriceCents = unitPriceCents;
         item.qty = qty;
-        saveDraft();
+        await persistBudget(active);
         renderAll();
         closeModal();
         showToast('Barang dikemas kini.');
       }
-    } else if (form.id === 'form-save-permanent') {
-      e.preventDefault();
-      const fd = new FormData(form);
-      const title = String(fd.get('title') || '').trim() || defaultSessionTitle();
-      const { totalSpentCents, remainingCents } = computeTotals(draft.budgetCents, draft.items);
-
-      const snapshot = {
-        id: uid('ses'),
-        title,
-        savedAt: new Date().toISOString(),
-        budgetCents: draft.budgetCents,
-        totalSpentCents,
-        remainingCents,
-        items: draft.items.map((it) => ({ ...it }))
-      };
-
-      await dbPutSession(snapshot);
-      savedSessions = await dbGetAllSessions();
-      renderSavedSessions();
-      openPostSaveChoiceModal(title);
     }
   });
 
@@ -891,26 +988,25 @@
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstallPrompt = e;
-    btnInstall.hidden = false;
   });
 
   btnInstall.addEventListener('click', async () => {
-    if (!deferredInstallPrompt) return;
-    deferredInstallPrompt.prompt();
-    await deferredInstallPrompt.userChoice;
-    deferredInstallPrompt = null;
-    btnInstall.hidden = true;
-  });
-
-  document.querySelectorAll('.theme-btn[data-set-theme]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      applyTheme(btn.dataset.setTheme);
-    });
-  });
-
-  document.getElementById('btn-text-size')?.addEventListener('click', () => {
-    const cur = loadTextSize();
-    applyTextSize(cur === 'large' ? 'normal' : 'large');
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      return;
+    }
+    openModal('Pasang ke Skrin Utama', `
+      <p style="margin:0;">Anda boleh memasang <strong>BajetBeli</strong> sebagai aplikasi di skrin utama telefon anda:</p>
+      <ul style="margin:0;padding-left:1.25rem;display:flex;flex-direction:column;gap:0.4rem;">
+        <li><strong>iPhone (Safari):</strong> Tekan ikon <em>Kongsi (Share)</em> di bahagian bawah &rarr; pilih <strong>Add to Home Screen</strong>.</li>
+        <li><strong>Android (Chrome):</strong> Tekan menu (⋮) &rarr; pilih <strong>Pasang aplikasi</strong>.</li>
+      </ul>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" data-action="close-modal">Faham</button>
+      </div>
+    `);
   });
 
   if ('serviceWorker' in navigator) {
@@ -922,15 +1018,11 @@
   /* ===== Init ===== */
   async function init() {
     applyTheme(loadTheme());
-    applyTextSize(loadTextSize());
-    inputBudget.value = formatCentsInput(draft.budgetCents);
-    if (draft.updatedAt) {
-      const statusEl = document.getElementById('draft-status-text');
-      if (statusEl) statusEl.textContent = `Draf Dipulihkan • ${formatTimeHHMMSS(new Date(draft.updatedAt))}`;
+    budgets = await dbGetAllBudgets();
+    if (activeBudgetId && !budgets.some((b) => b.id === activeBudgetId)) {
+      setActiveBudgetId(null);
     }
     renderAll();
-    savedSessions = await dbGetAllSessions();
-    renderSavedSessions();
   }
 
   init();
