@@ -87,7 +87,7 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-button, input, textarea {
+button, input, select, textarea {
   font: inherit;
   color: inherit;
 }
@@ -497,6 +497,99 @@ button, input, textarea {
 
 .estimate-val.is-over {
   color: var(--danger);
+}
+
+.charges-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--bg-input);
+  border: var(--border-w) dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.charges-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.charges-strip-title {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+[data-theme="high-contrast"] .charges-strip-title {
+  color: #FACC15;
+}
+
+.charges-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.charges-row strong {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.mode-selector {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.mode-btn {
+  min-height: 48px;
+  padding: 0.45rem 0.5rem;
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font-size: 0.94rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mode-btn.active {
+  background: var(--primary);
+  color: var(--primary-ink);
+  border-color: var(--primary);
+}
+
+[data-theme="high-contrast"] .mode-btn.active {
+  background: #FACC15;
+  color: #000000;
+  border-color: #FACC15;
+}
+
+.dining-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  background: var(--bg-input);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.94rem;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 44px;
 }
 
 .progress-track {
@@ -1012,14 +1105,20 @@ button, input, textarea {
 .modal-dialog {
   width: 100%;
   max-width: 440px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--bg-card);
   border: 2px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  overflow: hidden;
 }
 
 .modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-card);
   display: flex;
   align-items: center;
   justify-content: space-between;

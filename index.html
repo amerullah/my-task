@@ -133,6 +133,8 @@
             </div>
           </div>
 
+          <div id="dining-charges-strip" class="charges-strip" hidden aria-label="Pecahan Caj Kedai Makan"></div>
+
           <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="budget-progressbar">
             <div id="budget-progress-fill" class="progress-fill" style="width: 0%"></div>
           </div>
@@ -233,6 +235,17 @@
           <button type="button" class="theme-btn" data-set-theme="dark" aria-pressed="false">🌙 Gelap (Dark)</button>
           <button type="button" class="theme-btn" data-set-theme="high-contrast" aria-pressed="true">👁️ Kontras Tinggi (Mesra Rabun)</button>
         </div>
+      </section>
+
+      <section class="card settings-card">
+        <div class="section-head" style="margin-bottom:0;">
+          <div>
+            <h2 class="section-title">🍽️ Kedai Makan Tersimpan</h2>
+            <p class="section-sub">Simpan nama kedai, % tax &amp; servis untuk guna semula. Kemas kini di sini tidak mengubah sesi lama.</p>
+          </div>
+        </div>
+        <button type="button" id="btn-add-restaurant" class="btn btn-primary btn-add-full">+ Tambah Kedai Makan</button>
+        <div id="restaurants-list" class="saved-list"></div>
       </section>
 
       <section class="card settings-card">

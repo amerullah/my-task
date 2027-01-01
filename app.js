@@ -3,6 +3,7 @@
 
   const ACTIVE_ID_KEY = 'bajetbeli_active_budget_id';
   const BUDGETS_FALLBACK_KEY = 'bajetbeli_budgets_v2';
+  const RESTAURANTS_KEY = 'bajetbeli_restaurants_v1';
   const THEME_KEY = 'bajetbeli_theme';
   const DB_NAME = 'bajetbeli_db';
   const DB_VERSION = 1;
@@ -153,13 +154,77 @@
     } catch {}
   }
 
+  function parsePercent(raw) {
+    if (raw === null || raw === undefined) return 0;
+    const cleaned = String(raw).trim().replace(',', '.');
+    if (cleaned === '') return 0;
+    const n = Number(cleaned);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.min(100, Math.round(n * 100) / 100);
+  }
+
+  function loadRestaurants() {
+    try {
+      const raw = localStorage.getItem(RESTAURANTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((r) => ({
+        id: r.id || uid('rst'),
+        name: String(r.name || 'Kedai Makan'),
+        taxPct: Math.max(0, Number(r.taxPct) || 0),
+        servicePct: Math.max(0, Number(r.servicePct) || 0),
+        otherLabel: String(r.otherLabel || 'Caj Lain'),
+        otherCents: Math.max(0, Number(r.otherCents) || 0),
+        updatedAt: r.updatedAt || new Date().toISOString()
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRestaurants(list) {
+    try {
+      localStorage.setItem(RESTAURANTS_KEY, JSON.stringify(list));
+    } catch {}
+  }
+
+  function upsertRestaurant(data) {
+    const cleanName = String(data.name || '').trim();
+    if (!cleanName) return;
+    const existingIdx = restaurants.findIndex(
+      (r) => (data.id && r.id === data.id) || r.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    const record = {
+      id: existingIdx >= 0 ? restaurants[existingIdx].id : uid('rst'),
+      name: cleanName,
+      taxPct: Math.max(0, Number(data.taxPct) || 0),
+      servicePct: Math.max(0, Number(data.servicePct) || 0),
+      otherLabel: String(data.otherLabel || 'Caj Lain').trim() || 'Caj Lain',
+      otherCents: Math.max(0, Number(data.otherCents) || 0),
+      updatedAt: new Date().toISOString()
+    };
+    if (existingIdx >= 0) restaurants[existingIdx] = record;
+    else restaurants.unshift(record);
+    saveRestaurants(restaurants);
+  }
+
   function normalizeBudget(b) {
     const created = b.createdAt || b.savedAt || new Date().toISOString();
+    const mode = b.mode === 'dining' ? 'dining' : 'retail';
+    const c = b.charges || {};
     return {
       id: b.id || uid('bgt'),
       title: String(b.title || 'Bajet'),
       budgetDate: b.budgetDate || String(created).slice(0, 10) || todayISO(),
       budgetCents: Math.max(0, Number(b.budgetCents) || 0),
+      mode,
+      charges: {
+        restaurantName: String(c.restaurantName || ''),
+        taxPct: Math.max(0, Number(c.taxPct) || 0),
+        servicePct: Math.max(0, Number(c.servicePct) || 0),
+        otherLabel: String(c.otherLabel || 'Caj Lain'),
+        otherCents: Math.max(0, Number(c.otherCents) || 0)
+      },
       createdAt: created,
       updatedAt: b.updatedAt || b.savedAt || created,
       items: Array.isArray(b.items)
@@ -226,6 +291,7 @@
 
   /* ===== State ===== */
   let budgets = [];
+  let restaurants = loadRestaurants();
   let activeBudgetId = localStorage.getItem(ACTIVE_ID_KEY) || null;
   let activeTab = 'active';
   let deferredInstallPrompt = null;
@@ -253,17 +319,37 @@
     if (statusEl) statusEl.textContent = `Auto-Simpan • ${formatTimeHHMMSS(now)}`;
   }
 
-  function computeTotals(budgetCents, items) {
-    let confirmedSpentCents = 0;
-    let estimatedSpentCents = 0;
+  function applyDiningCharges(subtotalCents, mode, charges) {
+    if (mode !== 'dining' || !charges) {
+      return { serviceCents: 0, taxCents: 0, otherCents: 0, totalCents: subtotalCents };
+    }
+    const serviceCents = Math.round((subtotalCents * (Number(charges.servicePct) || 0)) / 100);
+    const taxCents = Math.round((subtotalCents * (Number(charges.taxPct) || 0)) / 100);
+    const otherCents = subtotalCents > 0 ? (Number(charges.otherCents) || 0) : 0;
+    return {
+      serviceCents,
+      taxCents,
+      otherCents,
+      totalCents: subtotalCents + serviceCents + taxCents + otherCents
+    };
+  }
+
+  function computeTotals(budgetCents, items, mode = 'retail', charges = null) {
+    let confirmedSubtotalCents = 0;
+    let estimatedSubtotalCents = 0;
 
     (items || []).forEach((it) => {
       if (!it.hasPrice) return;
       const line = (Number(it.unitPriceCents) || 0) * (Number(it.qty) || 1);
-      estimatedSpentCents += line;
-      if (it.checked) confirmedSpentCents += line;
+      estimatedSubtotalCents += line;
+      if (it.checked) confirmedSubtotalCents += line;
     });
 
+    const confirmed = applyDiningCharges(confirmedSubtotalCents, mode, charges);
+    const estimated = applyDiningCharges(estimatedSubtotalCents, mode, charges);
+
+    const confirmedSpentCents = confirmed.totalCents;
+    const estimatedSpentCents = estimated.totalCents;
     const remainingCents = budgetCents - confirmedSpentCents;
     const estRemainingCents = budgetCents - estimatedSpentCents;
 
@@ -287,8 +373,13 @@
     }
 
     return {
+      confirmedSubtotalCents,
+      confirmedServiceCents: confirmed.serviceCents,
+      confirmedTaxCents: confirmed.taxCents,
+      confirmedOtherCents: confirmed.otherCents,
       confirmedSpentCents,
       remainingCents,
+      estimatedSubtotalCents,
       estimatedSpentCents,
       estRemainingCents,
       status,
@@ -309,6 +400,8 @@
   const displayRemaining = document.getElementById('display-remaining');
   const displayEstSpent = document.getElementById('display-est-spent');
   const displayEstRemaining = document.getElementById('display-est-remaining');
+  const diningChargesStrip = document.getElementById('dining-charges-strip');
+  const restaurantsListEl = document.getElementById('restaurants-list');
   const summaryCard = document.getElementById('summary-card');
   const warningBadge = document.getElementById('budget-warning-badge');
   const progressBar = document.getElementById('budget-progressbar');
@@ -403,10 +496,11 @@
         inactiveQuickList.innerHTML = budgets
           .slice(0, 5)
           .map((b) => {
-            const { remainingCents } = computeTotals(b.budgetCents, b.items);
+            const { remainingCents } = computeTotals(b.budgetCents, b.items, b.mode, b.charges);
+            const icon = b.mode === 'dining' ? '🍽️' : '🚀';
             return `
               <button type="button" class="btn btn-secondary btn-add-full" data-action="activate-budget" data-id="${escapeHtml(b.id)}">
-                🚀 ${escapeHtml(b.title)} (${formatRM(remainingCents)} baki)
+                ${icon} ${escapeHtml(b.title)} (${formatRM(remainingCents)} baki)
               </button>
             `;
           })
@@ -420,7 +514,9 @@
 
     noBudgetStateEl.hidden = true;
     activeDashboardEl.hidden = false;
-    activeBudgetNameEl.textContent = active.title;
+    activeBudgetNameEl.textContent = active.mode === 'dining'
+      ? `🍽️ ${active.title}`
+      : active.title;
     activeBudgetDateEl.textContent = `📅 ${formatBudgetDate(active.budgetDate)}`;
     if (document.activeElement !== inputBudget) {
       inputBudget.value = formatCentsInput(active.budgetCents);
@@ -432,19 +528,50 @@
 
   function renderSummary(active) {
     const {
+      confirmedSubtotalCents,
+      confirmedServiceCents,
+      confirmedTaxCents,
+      confirmedOtherCents,
       confirmedSpentCents,
       remainingCents,
       estimatedSpentCents,
       estRemainingCents,
       status,
       pctUsed
-    } = computeTotals(active.budgetCents, active.items);
+    } = computeTotals(active.budgetCents, active.items, active.mode, active.charges);
 
     displaySpent.textContent = formatRM(confirmedSpentCents);
     displayRemaining.textContent = formatRM(remainingCents);
     displayEstSpent.textContent = formatRM(estimatedSpentCents);
     displayEstRemaining.textContent = formatRM(estRemainingCents);
     displayEstRemaining.classList.toggle('is-over', estRemainingCents < 0);
+
+    if (active.mode === 'dining') {
+      const c = active.charges || {};
+      const rows = [
+        `<div class="charges-row"><span>Subtotal Sah</span><strong>${formatRM(confirmedSubtotalCents)}</strong></div>`
+      ];
+      if ((c.servicePct || 0) > 0) {
+        rows.push(`<div class="charges-row"><span>Servis (${c.servicePct}%)</span><strong>${formatRM(confirmedServiceCents)}</strong></div>`);
+      }
+      if ((c.taxPct || 0) > 0) {
+        rows.push(`<div class="charges-row"><span>Cukai / Tax (${c.taxPct}%)</span><strong>${formatRM(confirmedTaxCents)}</strong></div>`);
+      }
+      if ((c.otherCents || 0) > 0) {
+        rows.push(`<div class="charges-row"><span>${escapeHtml(c.otherLabel || 'Caj Lain')}</span><strong>${formatRM(confirmedOtherCents)}</strong></div>`);
+      }
+      diningChargesStrip.hidden = false;
+      diningChargesStrip.innerHTML = `
+        <div class="charges-strip-head">
+          <span class="charges-strip-title">🍽️ ${escapeHtml(c.restaurantName || 'Kedai Makan')}</span>
+          <button type="button" class="btn btn-sm btn-secondary" data-action="edit-budget" data-id="${escapeHtml(active.id)}" style="min-height:36px;padding:0.2rem 0.6rem;font-size:0.82rem;">⚙️ Caj</button>
+        </div>
+        ${rows.join('')}
+      `;
+    } else {
+      diningChargesStrip.hidden = true;
+      diningChargesStrip.innerHTML = '';
+    }
 
     summaryCard.classList.remove('status-safe', 'status-warn', 'status-over');
     summaryCard.classList.add(`status-${status}`);
@@ -557,9 +684,12 @@
           estimatedSpentCents,
           estRemainingCents,
           status
-        } = computeTotals(b.budgetCents, b.items);
+        } = computeTotals(b.budgetCents, b.items, b.mode, b.charges);
         const badgeClass = status === 'over' ? 'badge-over' : status === 'warn' ? 'badge-warn' : 'badge-safe';
         const badgeText = status === 'over' ? 'Melebihi Bajet' : status === 'warn' ? 'Hampir Had' : 'Dalam Bajet';
+        const diningBadge = b.mode === 'dining'
+          ? `<span class="badge badge-neutral">🍽️ ${escapeHtml(b.charges?.restaurantName || 'Kedai Makan')}</span>`
+          : '';
 
         return `
           <article class="saved-card ${isCurrent ? 'is-active-budget' : ''}" data-budget-id="${escapeHtml(b.id)}">
@@ -567,6 +697,7 @@
               <div class="saved-badges">
                 ${isCurrent ? '<span class="badge badge-safe">● Aktif Sekarang</span>' : '<span class="badge badge-neutral">Tidak Aktif</span>'}
                 <span class="badge ${badgeClass}">${badgeText}</span>
+                ${diningBadge}
               </div>
               <h3 class="saved-title">${escapeHtml(b.title)}</h3>
               <div class="saved-date">📅 ${escapeHtml(formatBudgetDate(b.budgetDate))} • ${b.items.length} barang</div>
@@ -607,18 +738,142 @@
       .join('');
   }
 
+  function renderRestaurantsList() {
+    if (!restaurantsListEl) return;
+    if (restaurants.length === 0) {
+      restaurantsListEl.innerHTML = `
+        <div class="empty-state">
+          Belum ada kedai makan tersimpan.<br />
+          Tambah kedai di sini atau semasa mencipta bajet Kedai Makan.
+        </div>
+      `;
+      return;
+    }
+
+    restaurantsListEl.innerHTML = restaurants
+      .map((r) => `
+        <article class="saved-card">
+          <div class="saved-top">
+            <h3 class="saved-title">🍽️ ${escapeHtml(r.name)}</h3>
+            <div class="saved-date">
+              Tax: ${r.taxPct}% • Servis: ${r.servicePct}%${r.otherCents > 0 ? ` • ${escapeHtml(r.otherLabel || 'Caj Lain')}: ${formatRM(r.otherCents)}` : ''}
+            </div>
+          </div>
+          <div class="saved-actions">
+            <button type="button" class="btn btn-sm btn-secondary" data-action="edit-restaurant" data-id="${escapeHtml(r.id)}">✏️ Sunting</button>
+            <button type="button" class="btn btn-sm btn-danger" data-action="delete-restaurant" data-id="${escapeHtml(r.id)}">🗑️ Padam</button>
+          </div>
+        </article>
+      `)
+      .join('');
+  }
+
   function renderAll() {
     renderActiveView();
     renderBudgetsList();
+    renderRestaurantsList();
   }
 
   /* ===== Modals ===== */
+  function buildDiningFieldsHTML(mode, charges = {}, saveChecked = true) {
+    const c = charges || {};
+    const isDining = mode === 'dining';
+    return `
+      <div class="field">
+        <span class="field-label">Jenis Bajet</span>
+        <div class="mode-selector" role="group" aria-label="Jenis Bajet">
+          <button type="button" class="mode-btn ${!isDining ? 'active' : ''}" data-action="select-budget-mode" data-mode="retail">🛒 Belian Biasa</button>
+          <button type="button" class="mode-btn ${isDining ? 'active' : ''}" data-action="select-budget-mode" data-mode="dining">🍽️ Kedai Makan</button>
+        </div>
+        <input type="hidden" id="modal-budget-mode" name="mode" value="${isDining ? 'dining' : 'retail'}" />
+      </div>
+
+      <div id="modal-dining-box" class="dining-box" ${isDining ? '' : 'hidden'}>
+        ${restaurants.length > 0 ? `
+          <div class="field">
+            <label class="field-label" for="select-saved-restaurant">Pilih Kedai Tersimpan</label>
+            <select id="select-saved-restaurant" class="input">
+              <option value="">-- Kedai Baru / Isi Manual --</option>
+              ${restaurants.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} (Tax ${r.taxPct}%, Servis ${r.servicePct}%)</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+        <div class="field">
+          <label class="field-label" for="modal-restaurant-name">Nama Kedai Makan</label>
+          <input id="modal-restaurant-name" class="input" name="restaurantName" type="text" value="${escapeHtml(c.restaurantName || '')}" placeholder="Contoh: Secret Recipe / Nando's" />
+        </div>
+        <div class="entry-pair">
+          <div class="field field-price">
+            <label class="field-label" for="modal-tax-pct">Cukai / Tax (%)</label>
+            <input id="modal-tax-pct" class="input" name="taxPct" type="text" inputmode="decimal" value="${c.taxPct ? String(c.taxPct) : ''}" placeholder="6" />
+          </div>
+          <div class="field field-qty">
+            <label class="field-label" for="modal-service-pct">Servis (%)</label>
+            <input id="modal-service-pct" class="input" name="servicePct" type="text" inputmode="decimal" value="${c.servicePct ? String(c.servicePct) : ''}" placeholder="10" />
+          </div>
+        </div>
+        <div class="entry-pair">
+          <div class="field field-price">
+            <label class="field-label" for="modal-other-cents">Caj Lain (RM)</label>
+            <input id="modal-other-cents" class="input" name="otherAmount" type="text" inputmode="decimal" value="${c.otherCents ? (c.otherCents / 100).toFixed(2) : ''}" placeholder="0.00" />
+          </div>
+          <div class="field field-qty">
+            <label class="field-label" for="modal-other-label">Label Caj Lain</label>
+            <input id="modal-other-label" class="input" name="otherLabel" type="text" value="${escapeHtml(c.otherLabel || 'Caj Lain')}" placeholder="Bungkus / Tip" />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" class="item-checkbox" name="saveRestaurant" ${saveChecked ? 'checked' : ''} />
+          <span>💾 Simpan kedai &amp; % tax ini untuk guna semula</span>
+        </label>
+      </div>
+    `;
+  }
+
+  function wireDiningModalControls() {
+    const modeInput = document.getElementById('modal-budget-mode');
+    const diningBox = document.getElementById('modal-dining-box');
+    const sel = document.getElementById('select-saved-restaurant');
+
+    modalBody.querySelectorAll('[data-action="select-budget-mode"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.mode === 'dining' ? 'dining' : 'retail';
+        if (modeInput) modeInput.value = nextMode;
+        if (diningBox) diningBox.hidden = nextMode !== 'dining';
+        modalBody.querySelectorAll('[data-action="select-budget-mode"]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.mode === nextMode);
+        });
+      });
+    });
+
+    sel?.addEventListener('change', () => {
+      const r = restaurants.find((x) => x.id === sel.value);
+      if (!r) return;
+      const nameEl = document.getElementById('modal-restaurant-name');
+      const taxEl = document.getElementById('modal-tax-pct');
+      const svcEl = document.getElementById('modal-service-pct');
+      const othAmtEl = document.getElementById('modal-other-cents');
+      const othLblEl = document.getElementById('modal-other-label');
+      if (nameEl) nameEl.value = r.name;
+      if (taxEl) taxEl.value = r.taxPct ? String(r.taxPct) : '';
+      if (svcEl) svcEl.value = r.servicePct ? String(r.servicePct) : '';
+      if (othAmtEl) othAmtEl.value = r.otherCents ? (r.otherCents / 100).toFixed(2) : '';
+      if (othLblEl) othLblEl.value = r.otherLabel || 'Caj Lain';
+
+      const titleEl = document.getElementById('create-budget-title');
+      if (titleEl && titleEl.value.startsWith('Belian ')) {
+        titleEl.value = `Makan: ${r.name}`;
+      }
+    });
+  }
+
   function openCreateBudgetModal() {
     openModal('Cipta Bajet Baru', `
       <form id="form-create-budget" class="entry-form">
+        ${buildDiningFieldsHTML('retail', {}, true)}
         <div class="field">
-          <label class="field-label" for="create-budget-title">Nama Bajet / Kedai *</label>
-          <input id="create-budget-title" class="input" name="title" type="text" required value="${escapeHtml(defaultBudgetTitle())}" placeholder="Contoh: Groceries Lotus's" />
+          <label class="field-label" for="create-budget-title">Tajuk Bajet *</label>
+          <input id="create-budget-title" class="input" name="title" type="text" required value="${escapeHtml(defaultBudgetTitle())}" placeholder="Contoh: Makan Malam / Lotus's" />
         </div>
         <div class="entry-pair">
           <div class="field field-price">
@@ -637,6 +892,7 @@
         </div>
       </form>
     `);
+    wireDiningModalControls();
     setTimeout(() => {
       document.getElementById('create-budget-amount')?.focus();
     }, 30);
@@ -649,8 +905,9 @@
     openModal('Sunting Bajet', `
       <form id="form-edit-budget" class="entry-form">
         <input type="hidden" name="budgetId" value="${escapeHtml(b.id)}" />
+        ${buildDiningFieldsHTML(b.mode, b.charges, false)}
         <div class="field">
-          <label class="field-label" for="edit-budget-title">Tajuk Bajet / Kedai *</label>
+          <label class="field-label" for="edit-budget-title">Tajuk Bajet *</label>
           <input id="edit-budget-title" class="input" name="title" type="text" required value="${escapeHtml(b.title)}" />
         </div>
         <div class="entry-pair">
@@ -669,8 +926,50 @@
         </div>
       </form>
     `);
+    wireDiningModalControls();
     setTimeout(() => {
       document.getElementById('edit-budget-title')?.focus();
+    }, 30);
+  }
+
+  function openRestaurantModal(id = null) {
+    const r = id ? restaurants.find((x) => x.id === id) : null;
+    openModal(r ? 'Sunting Kedai Makan' : 'Tambah Kedai Makan', `
+      <form id="form-restaurant" class="entry-form">
+        <input type="hidden" name="restaurantId" value="${escapeHtml(r?.id || '')}" />
+        <div class="field">
+          <label class="field-label" for="rst-name">Nama Kedai Makan *</label>
+          <input id="rst-name" class="input" name="name" type="text" required value="${escapeHtml(r?.name || '')}" placeholder="Contoh: Secret Recipe" />
+        </div>
+        <div class="entry-pair">
+          <div class="field field-price">
+            <label class="field-label" for="rst-tax">Cukai / Tax (%)</label>
+            <input id="rst-tax" class="input" name="taxPct" type="text" inputmode="decimal" value="${r?.taxPct ? String(r.taxPct) : ''}" placeholder="6" />
+          </div>
+          <div class="field field-qty">
+            <label class="field-label" for="rst-svc">Servis (%)</label>
+            <input id="rst-svc" class="input" name="servicePct" type="text" inputmode="decimal" value="${r?.servicePct ? String(r.servicePct) : ''}" placeholder="10" />
+          </div>
+        </div>
+        <div class="entry-pair">
+          <div class="field field-price">
+            <label class="field-label" for="rst-oth-amt">Caj Lain (RM)</label>
+            <input id="rst-oth-amt" class="input" name="otherAmount" type="text" inputmode="decimal" value="${r?.otherCents ? (r.otherCents / 100).toFixed(2) : ''}" placeholder="0.00" />
+          </div>
+          <div class="field field-qty">
+            <label class="field-label" for="rst-oth-lbl">Label Caj Lain</label>
+            <input id="rst-oth-lbl" class="input" name="otherLabel" type="text" value="${escapeHtml(r?.otherLabel || 'Caj Lain')}" placeholder="Bungkus / Tip" />
+          </div>
+        </div>
+        <p class="section-sub">Perubahan di sini hanya untuk sesi baharu dan tidak mengubah rekod bajet lepas.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn btn-primary">💾 Simpan Kedai</button>
+        </div>
+      </form>
+    `);
+    setTimeout(() => {
+      document.getElementById('rst-name')?.focus();
     }, 30);
   }
 
@@ -729,11 +1028,30 @@
       const str = String(val ?? '');
       return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
     };
-    const { confirmedSpentCents, remainingCents, estimatedSpentCents, estRemainingCents } = computeTotals(budget.budgetCents, budget.items);
+    const {
+      confirmedSubtotalCents,
+      confirmedServiceCents,
+      confirmedTaxCents,
+      confirmedOtherCents,
+      confirmedSpentCents,
+      remainingCents,
+      estimatedSpentCents,
+      estRemainingCents
+    } = computeTotals(budget.budgetCents, budget.items, budget.mode, budget.charges);
+    const c = budget.charges || {};
     const rows = [
       ['Bajet', budget.title],
+      ['Jenis', budget.mode === 'dining' ? `Kedai Makan (${c.restaurantName || '-'})` : 'Belian Biasa'],
       ['Tarikh', formatBudgetDate(budget.budgetDate)],
       ['Bajet Asal (RM)', (budget.budgetCents / 100).toFixed(2)],
+      ['Subtotal Sah (RM)', (confirmedSubtotalCents / 100).toFixed(2)],
+      ...(budget.mode === 'dining'
+        ? [
+            [`Servis (${c.servicePct || 0}%)`, (confirmedServiceCents / 100).toFixed(2)],
+            [`Cukai / Tax (${c.taxPct || 0}%)`, (confirmedTaxCents / 100).toFixed(2)],
+            [c.otherLabel || 'Caj Lain', (confirmedOtherCents / 100).toFixed(2)]
+          ]
+        : []),
       ['Belanja Sah (RM)', (confirmedSpentCents / 100).toFixed(2)],
       ['Baki Sah (RM)', (remainingCents / 100).toFixed(2)],
       ['Anggaran Belanja (RM)', (estimatedSpentCents / 100).toFixed(2)],
@@ -759,7 +1077,27 @@
   }
 
   async function copyWhatsAppSummary(budget) {
-    const { confirmedSpentCents, remainingCents, estimatedSpentCents, estRemainingCents } = computeTotals(budget.budgetCents, budget.items);
+    const {
+      confirmedSubtotalCents,
+      confirmedServiceCents,
+      confirmedTaxCents,
+      confirmedOtherCents,
+      confirmedSpentCents,
+      remainingCents,
+      estimatedSpentCents,
+      estRemainingCents
+    } = computeTotals(budget.budgetCents, budget.items, budget.mode, budget.charges);
+    const c = budget.charges || {};
+    const diningLines = budget.mode === 'dining'
+      ? [
+          `🍽️ Kedai: ${c.restaurantName || 'Kedai Makan'}`,
+          `• Subtotal Sah: ${formatRM(confirmedSubtotalCents)}`,
+          ...(c.servicePct > 0 ? [`• Servis (${c.servicePct}%): ${formatRM(confirmedServiceCents)}`] : []),
+          ...(c.taxPct > 0 ? [`• Cukai/Tax (${c.taxPct}%): ${formatRM(confirmedTaxCents)}`] : []),
+          ...(c.otherCents > 0 ? [`• ${c.otherLabel || 'Caj Lain'}: ${formatRM(confirmedOtherCents)}`] : [])
+        ]
+      : [];
+
     const lines = [
       `🛒 *${budget.title}*`,
       `📅 ${formatBudgetDate(budget.budgetDate)}`,
@@ -771,6 +1109,7 @@
           : `${tick} ${idx + 1}. ${it.name} (× ${it.qty}) — _Belum ada harga_`;
       }),
       `━━━━━━━━━━━━━━`,
+      ...diningLines,
       `💰 Bajet Asal: ${formatRM(budget.budgetCents)}`,
       `🧾 Belanja Sah: *${formatRM(confirmedSpentCents)}*`,
       `💵 Baki Sah: *${formatRM(remainingCents)}*`,
@@ -894,12 +1233,15 @@
     });
   });
 
+  document.getElementById('btn-add-restaurant')?.addEventListener('click', () => openRestaurantModal());
+
   document.getElementById('btn-export-json').addEventListener('click', () => {
     const payload = {
       app: 'BajetBeli',
       exportedAt: new Date().toISOString(),
       activeBudgetId,
-      budgets
+      budgets,
+      restaurants
     };
     downloadFile(
       `bajetbeli-backup-${new Date().toISOString().slice(0, 10)}.json`,
@@ -929,6 +1271,10 @@
             await dbPutBudget(raw);
             importedCount += 1;
           }
+        }
+        if (Array.isArray(parsed.restaurants)) {
+          parsed.restaurants.forEach((r) => upsertRestaurant(r));
+          restaurants = loadRestaurants();
         }
         budgets = await dbGetAllBudgets();
         renderAll();
@@ -1008,6 +1354,13 @@
       renderAll();
       closeModal();
       showToast('Bajet dipadam.');
+    } else if (action === 'edit-restaurant') {
+      openRestaurantModal(id);
+    } else if (action === 'delete-restaurant') {
+      restaurants = restaurants.filter((r) => r.id !== id);
+      saveRestaurants(restaurants);
+      renderRestaurantsList();
+      showToast('Kedai makan dipadam.');
     }
   });
 
@@ -1023,6 +1376,35 @@
       }
     }
   });
+
+  function extractDiningFromForm(fd) {
+    const mode = fd.get('mode') === 'dining' ? 'dining' : 'retail';
+    if (mode !== 'dining') {
+      return {
+        mode: 'retail',
+        charges: { restaurantName: '', taxPct: 0, servicePct: 0, otherLabel: 'Caj Lain', otherCents: 0 },
+        saveRestaurant: false
+      };
+    }
+    const taxPct = parsePercent(fd.get('taxPct'));
+    const servicePct = parsePercent(fd.get('servicePct'));
+    const rawOther = String(fd.get('otherAmount') || '').trim();
+    const otherCents = rawOther === '' ? 0 : parseCents(rawOther);
+    if (taxPct === null || servicePct === null || otherCents === null) {
+      return { error: 'Sila masukkan nilai % tax, % servis, atau caj lain yang sah.' };
+    }
+    return {
+      mode: 'dining',
+      charges: {
+        restaurantName: String(fd.get('restaurantName') || '').trim(),
+        taxPct,
+        servicePct,
+        otherLabel: String(fd.get('otherLabel') || '').trim() || 'Caj Lain',
+        otherCents
+      },
+      saveRestaurant: fd.get('saveRestaurant') === 'on'
+    };
+  }
 
   document.addEventListener('submit', async (e) => {
     const form = e.target;
@@ -1040,11 +1422,29 @@
         return;
       }
 
+      const dining = extractDiningFromForm(fd);
+      if (dining.error) {
+        showToast(dining.error);
+        return;
+      }
+
+      if (dining.mode === 'dining' && dining.saveRestaurant && dining.charges.restaurantName) {
+        upsertRestaurant({
+          name: dining.charges.restaurantName,
+          taxPct: dining.charges.taxPct,
+          servicePct: dining.charges.servicePct,
+          otherLabel: dining.charges.otherLabel,
+          otherCents: dining.charges.otherCents
+        });
+      }
+
       const newBudget = normalizeBudget({
         id: uid('bgt'),
         title,
         budgetDate,
         budgetCents: amountCents,
+        mode: dining.mode,
+        charges: dining.charges,
         items: [],
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -1074,16 +1474,59 @@
         return;
       }
 
+      const dining = extractDiningFromForm(fd);
+      if (dining.error) {
+        showToast(dining.error);
+        return;
+      }
+
+      if (dining.mode === 'dining' && dining.saveRestaurant && dining.charges.restaurantName) {
+        upsertRestaurant({
+          name: dining.charges.restaurantName,
+          taxPct: dining.charges.taxPct,
+          servicePct: dining.charges.servicePct,
+          otherLabel: dining.charges.otherLabel,
+          otherCents: dining.charges.otherCents
+        });
+      }
+
       const b = budgets.find((x) => x.id === id);
       if (b) {
         b.title = title;
         b.budgetCents = amountCents;
         b.budgetDate = budgetDate;
+        b.mode = dining.mode;
+        b.charges = dining.charges;
         await persistBudget(b);
         renderAll();
         closeModal();
         showToast('Bajet dikemas kini.');
       }
+    } else if (formId === 'form-restaurant') {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const id = String(fd.get('restaurantId') || '');
+      const name = String(fd.get('name') || '').trim();
+      const taxPct = parsePercent(fd.get('taxPct'));
+      const servicePct = parsePercent(fd.get('servicePct'));
+      const rawOther = String(fd.get('otherAmount') || '').trim();
+      const otherCents = rawOther === '' ? 0 : parseCents(rawOther);
+      const otherLabel = String(fd.get('otherLabel') || '').trim() || 'Caj Lain';
+
+      if (!name) {
+        showToast('Sila masukkan nama kedai makan.');
+        return;
+      }
+      if (taxPct === null || servicePct === null || otherCents === null) {
+        showToast('Sila masukkan nilai % tax, % servis, atau caj lain yang sah.');
+        return;
+      }
+
+      // Only updates saved restaurant presets for future sessions — NEVER touches past budgets!
+      upsertRestaurant({ id: id || null, name, taxPct, servicePct, otherLabel, otherCents });
+      renderRestaurantsList();
+      closeModal();
+      showToast(`Kedai "${name}" disimpan untuk sesi akan datang.`);
     } else if (formId === 'form-edit-item') {
       e.preventDefault();
       const active = getActiveBudget();
